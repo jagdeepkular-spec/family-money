@@ -29,8 +29,12 @@ function bankBadge(name) {
   return el('span.i.' + c, { 'aria-hidden': 'true' }, t);
 }
 
-const S = { bills: null, accounts: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', type: 'all', who: 'all', edit: null };
+const S = { bills: null, accounts: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', edit: null };
 const TYPES = { card: 'Credit card', property: 'Dubai property', home: 'Home and other' };
+// Every bill sits in exactly one tab: cards together, the rest by where they are paid
+const TABS = { cards: 'Credit cards', dubai: 'Dubai bills', canada: 'Canada bills', india: 'India bills', other: 'Other bills' };
+const tabOf = b => b.type === 'card' ? 'cards' : b.currency === 'AED' ? 'dubai' : b.currency === 'CAD' ? 'canada' : b.type === 'property' ? 'dubai' : (b.currency || 'INR') === 'INR' ? 'india' : 'other';
+const NEW = { cards: { type: 'card' }, dubai: { type: 'property', currency: 'AED' }, canada: { type: 'home', currency: 'CAD' }, india: { type: 'home', currency: 'INR' } }; // what Add starts with on each tab
 const CUR = ['INR', 'AED', 'CAD', 'USD'];
 
 // ---------- dates and money ----------
@@ -99,24 +103,8 @@ const views = {
       unlockAsk() || (!vault.names().length && passwordsAsk()),
       ...section('Coming up', [...od, ...up].filter(b => b !== next).slice(0, 6)),
       ...section('Needs a look', nodate),
-      el('h2', {}, 'Savings'),
-      savingsSums() || el('p.m', {}, 'Deposits and balances show here once their documents are read.'),
+      savingsSums() && [el('h2', {}, 'Savings'), savingsSums()],
       syncNote()];
-  },
-  bills() {
-    const f = b => (S.type === 'all' || b.type === S.type) && (S.who === 'all' || b.owner === S.who);
-    const up = upcoming().filter(f), paid = S.bills.filter(b => b.status === 'paid' && f(b)).sort((a, b) => (b.paidOn || b.due || '').localeCompare(a.paidOn || a.due || ''));
-    const auto = open().filter(b => f(b) && b.autopay && isDate(b.due) && days(b.due) < 0);
-    const body = [
-      ...section('Past due', late().filter(f)),
-      ...section('This week', up.filter(b => days(b.due) <= 7)),
-      ...section('Later', up.filter(b => days(b.due) > 7)),
-      ...section('No due date yet', open().filter(b => f(b) && !isDate(b.due))),
-      ...section('Should have been paid automatically', auto),
-      ...section('Paid', paid.slice(0, 40))];
-    return [el('h1', {}, 'Bills'),
-      chips('type', [['all', 'All'], ...Object.entries({ card: 'Cards', property: 'Dubai property', home: 'Home' })]),
-      whoChips(S.bills), ...(body.length ? body : [el('p', {}, 'No bills here.')]), syncNote()];
   },
   savings() {
     const f = x => (S.who === 'all' || x.owner === S.who) && !x.closed;
@@ -150,6 +138,22 @@ const views = {
         el('div.a', {}, (d.txns || []).length ? `${d.txns.length} ${d.txns.length === 1 ? 'entry' : 'entries'}` : '', el('span', {}, 'added ' + show(d.added))), el('button', { onclick: () => docView(d) }, 'View'))))];
   }
 };
+function billsView(tab) {
+  const mine = S.bills.filter(b => tabOf(b) === tab), who = whoChips(mine), f = b => tabOf(b) === tab && (S.who === 'all' || b.owner === S.who);
+  const up = upcoming().filter(f), paid = mine.filter(b => b.status === 'paid' && f(b)).sort((a, b) => (b.paidOn || b.due || '').localeCompare(a.paidOn || a.due || ''));
+  const auto = open().filter(b => f(b) && b.autopay && isDate(b.due) && days(b.due) < 0), owed = open().filter(b => f(b) && !auto.includes(b)), unknown = owed.filter(b => b.amount == null).length;
+  const body = [
+    ...section('Past due', late().filter(f)),
+    ...section('This week', up.filter(b => days(b.due) <= 7)),
+    ...section('Later', up.filter(b => days(b.due) > 7)),
+    ...section('No due date yet', open().filter(b => f(b) && !isDate(b.due))),
+    ...section('Should have been paid automatically', auto),
+    ...section('Paid', paid.slice(0, 40))];
+  return [el('h1', {}, TABS[tab]), owed.some(b => b.amount != null) && el('div.sums', {}, sums('Still to pay', totals(owed, b => b.amount), { cards: 'blue', dubai: 'coral', canada: 'leaf' }[tab] || 'teal')),
+    unknown > 0 && el('p.m', {}, `${unknown} ${unknown === 1 ? 'bill has' : 'bills have'} no amount yet, so the real total is higher.`),
+    who, ...(body.length ? body : [el('p', {}, 'No bills here yet.')]), syncNote()];
+}
+for (const t of Object.keys(TABS)) views[t] = () => billsView(t);
 function savingsSums(f = () => true) {
   const fd = S.deposits.filter(d => f(d) && !d.closed && !d.check && !matured(d)), known = fd.filter(d => d.maturityAmount != null).length;
   const all = [...sums('In fixed deposits', totals(fd, d => d.principal), 'teal'), ...sums(known < fd.length ? `At maturity, for the ${known} of ${fd.length} known so far` : 'At maturity', totals(fd, d => d.maturityAmount), 'leaf'), ...sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance), 'blue')];
@@ -179,10 +183,11 @@ function syncNote() {
 }
 function render() {
   if (!S.bills) return;
+  for (const t of ['india', 'other']) $(`nav [data-tab=${t}]`).hidden = S.tab !== t && !S.bills.some(b => tabOf(b) === t); // shown once there is a bill for them
   document.querySelectorAll('[data-tab]').forEach(b => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  $('#main').replaceChildren(...views[S.tab]().flat().filter(Boolean));
+  $('#main').replaceChildren(...views[S.tab]().flat(2).filter(Boolean));
 }
-function go(tab) { S.tab = views[tab] ? tab : 'home'; render(); scrollTo(0, 0); }
+function go(tab) { S.who = 'all'; S.tab = views[tab] ? tab : 'home'; render(); scrollTo(0, 0); }
 
 // ---------- saving ----------
 const vault = Store.vault;
@@ -305,7 +310,7 @@ function billForm(b = {}, extra) {
       const d = { biller: val('f-biller'), amount, currency: val('f-cur'), due, type: val('f-type'), owner: val('f-owner'), property: val('f-prop'), autopay: $('#f-auto').checked, status: b.status || 'open' };
       if (due !== (b.due || null)) d.dueEstimated = false;
       if (amount != null && b.lock) d.lock = null;
-      const put = async (id, data) => { await save('bills/' + id, data); shut(); toast('Bill saved'); }, same = !b.id && findBill(d);
+      const put = async (id, data) => { await save('bills/' + id, data); shut(); toast(`Bill saved in ${TABS[tabOf(data)]}`); }, same = !b.id && findBill(d);
       if (same) return askSame(box, `${same.biller}${same.due ? ', due ' + show(same.due) : ''}`, () => put(same.id, { ...given(d), status: same.status, lock: d.amount != null ? null : same.lock ?? null }), () => put(newId('bill'), d));
       await put(b.id || newId('bill'), d);
     }, b.id && 'bills/' + b.id));
@@ -344,7 +349,7 @@ function addMenu() {
   sheet('Add', el('p', {}, 'Upload a statement, deposit advice or bill and the details are filled in for you.'),
     el('div.act', {}, el('button.go', { onclick: () => { shut(); pick(); } }, 'Upload files')),
     el('p.m', { style: 'margin-top:22px' }, 'Or type it in'),
-    el('div.act', { style: 'margin-top:6px' }, el('button', { onclick: () => billForm() }, 'Bill'), el('button', { onclick: () => fdForm() }, 'Fixed deposit'), el('button', { onclick: () => acctForm() }, 'Bank account')),
+    el('div.act', { style: 'margin-top:6px' }, el('button', { onclick: () => billForm(NEW[S.tab]) }, 'Bill'), el('button', { onclick: () => fdForm() }, 'Fixed deposit'), el('button', { onclick: () => acctForm() }, 'Bank account')),
     el('div.act', {}, el('button.t', { onclick: shut }, 'Close'), el('button.t', { onclick: async () => { shut(); await Store.signOut(); location.reload(); } }, 'Sign out')));
 }
 function docView(d) {
@@ -712,7 +717,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '7';
+const VERSION = '8';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

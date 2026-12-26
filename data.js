@@ -10,7 +10,7 @@ const Store = (() => {
   async function load() {
     const rows = [];
     for (let from = 0; ; from += 1000) { // the server sends at most 1,000 rows at a time
-      const part = ok(await sb.from('family_money_records').select('kind,id,data').order('kind').order('id').range(from, from + 999));
+      const part = ok(await sb.from('family_money_records').select('kind,id,data').neq('kind', 'removed').order('kind').order('id').range(from, from + 999));
       rows.push(...part); if (part.length < 1000) break;
     }
     const sign = JSON.stringify(rows); if (sign === last) return;

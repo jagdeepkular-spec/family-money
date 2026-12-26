@@ -12,7 +12,7 @@ revoke all on public.family_money_members from anon, authenticated;
 
 -- One row per bill, deposit, bank account, statement, or document waiting to be read.
 create table public.family_money_records (
-  kind text not null check (kind in ('bills','deposits','accounts','statements','inbox','meta')),
+  kind text not null check (kind in ('bills','deposits','accounts','statements','inbox','meta','removed')),
   id text not null check (length(id) between 1 and 120),
   data jsonb not null check (jsonb_typeof(data) = 'object'),
   updated_at timestamptz not null default now(),
