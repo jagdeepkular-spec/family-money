@@ -25,6 +25,10 @@ const Store = (() => {
     async signedIn() { return !!(await sb.auth.getSession()).data.session; },
     async isMember() { return ok(await sb.rpc('family_money_is_member')) === true; },
     async signIn(email, password) { ok(await sb.auth.signInWithPassword({ email, password })); },
+    async signUp(email, password) { ok(await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } })); },
+    async forgot(email) { ok(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })); },
+    async setPassword(password) { ok(await sb.auth.updateUser({ password })); },
+    onRecovery(f) { sb.auth.onAuthStateChange(e => { if (e === 'PASSWORD_RECOVERY') setTimeout(f); }); },
     async signOut() { await sb.auth.signOut({ scope: 'local' }); },
     async file(path) { return new Uint8Array(await ok(await sb.storage.from('family-money').download(path)).arrayBuffer()); },
     async dropFile(path) { await sb.storage.from('family-money').remove([path]); }, // a leftover file is still password protected

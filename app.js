@@ -441,18 +441,35 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { history
 addEventListener('hashchange', () => go(location.hash.slice(1)));
 $('#add').onclick = addMenu;
 addEventListener('visibilitychange', () => { if (!document.hidden && S.bills) Store.load().catch(() => {}); });
-function signIn(msg) {
+let recovering = false;
+function authForm(title, fields, button, onsubmit, links, msg) {
   document.body.classList.add('out');
-  const err = el('p.late', { role: 'alert' }, msg || ''), go = el('button.go', { type: 'submit' }, 'Sign in');
-  $('#main').replaceChildren(el('h1', {}, 'Sign in'), el('form', { style: 'max-width:380px', onsubmit: async e => {
+  const err = el('p.late', { role: 'alert' }, msg || ''), go = el('button.go', { type: 'submit' }, button);
+  $('#main').replaceChildren(el('h1', {}, title), el('form', { style: 'max-width:380px', onsubmit: async e => {
     e.preventDefault(); go.disabled = true; err.textContent = '';
-    try { await Store.signIn($('#s-mail').value.trim(), $('#s-pw').value); await start(); }
-    catch (x) { err.textContent = x?.code === 'invalid_credentials' ? 'That email and password do not match.' : 'Could not sign in. Check your connection and try again.'; go.disabled = false; }
-  } }, el('label', {}, 'Email', el('input', { id: 's-mail', type: 'email', autocomplete: 'username', required: true })),
-    el('label', {}, 'Password', el('input', { id: 's-pw', type: 'password', autocomplete: 'current-password', required: true })), err, el('div.act', {}, go)));
+    try { await onsubmit($('#s-mail')?.value.trim(), $('#s-pw')?.value); }
+    catch (x) {
+      console.error(x?.code || x?.message);
+      err.textContent = { invalid_credentials: 'That email and password do not match.', email_not_confirmed: 'Open the email we sent you and tap the link first.', weak_password: 'Choose a longer password.', same_password: 'That is already your password.',
+        over_email_send_rate_limit: 'Too many emails were sent. Try again in an hour.', email_address_not_authorized: 'We cannot send email to this address. Ask the person who set up the app to add you.' }[x?.code] || 'That did not work. Check your connection and try again.';
+      go.disabled = false;
+    }
+  } }, fields.includes('mail') && el('label', {}, 'Email', el('input', { id: 's-mail', type: 'email', autocomplete: 'username', required: true })),
+    fields.includes('pw') && el('label', {}, 'Password', el('input', { id: 's-pw', type: 'password', autocomplete: 'current-password', required: true })),
+    fields.includes('new') && el('label', {}, 'New password, at least 12 characters', el('input', { id: 's-pw', type: 'password', autocomplete: 'new-password', minlength: 12, required: true })),
+    err, el('div.act', {}, go, links)));
 }
+const link = (t, f) => el('button.t', { type: 'button', onclick: f }, t);
+const signIn = msg => authForm('Sign in', ['mail', 'pw'], 'Sign in', async (m, p) => { await Store.signIn(m, p); await start(); }, [link('First time here', signUp), link('Forgot password', forgot)], msg);
+const sent = text => $('#main').replaceChildren(el('h1', {}, 'Check your email'), el('p', {}, text), el('div.act', {}, el('button.go', { onclick: () => signIn() }, 'Go to sign in')));
+const signUp = () => authForm('Choose your password', ['mail', 'new'], 'Continue', async (m, p) => { await Store.signUp(m, p); sent('Tap the link in the email we just sent you. Then sign in here with the password you chose.'); }, [link('Back', () => signIn())]);
+const forgot = () => authForm('Reset your password', ['mail'], 'Email me a link', async m => { await Store.forgot(m); sent('Tap the link in the email to choose a new password.'); }, [link('Back', () => signIn())]);
+const newPassword = () => authForm('Choose a new password', ['new'], 'Save password', async (m, p) => { await Store.setPassword(p); recovering = false; await start(); toast('Password saved'); }, []);
+Store.onRecovery(() => { recovering = true; newPassword(); });
 async function start() {
-  if (!await Store.signedIn()) return signIn();
+  const signed = await Store.signedIn();
+  if (recovering) return;
+  if (!signed) return signIn();
   try {
     if (!await Store.isMember()) { await Store.signOut(); return signIn('This account is not on the family list.'); }
     document.body.classList.remove('out');
