@@ -129,7 +129,7 @@ const views = {
     drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); readFiles([...e.dataTransfer.files]); };
     const list = [...S.statements].sort((a, b) => (b.added || '').localeCompare(a.added || ''));
     return [el('h1', {}, 'Documents'), drop,
-      el('p.m', {}, 'Claude reads the text of each file to pick out the details. Long account and card numbers are hidden first. The app keeps those details, not your upload.'),
+      el('p.m', {}, 'Each file is read right away. When the app is not certain, it shows you what it found before saving. It keeps the details, not your upload.'),
       passwordsAsk() || el('p', {}, el('button.t', { style: 'padding-left:0', onclick: passwordsForm }, 'Statement passwords')),
       S.inbox.length > 0 && el('h2', {}, 'Waiting to be read'),
       S.inbox.length > 0 && el('div.list', {}, S.inbox.map(d => el('div.row', {}, badge('doc'), el('div.n', {}, d.file, el('span', {}, 'Read at the next daily check')), el('span'), el('button', { onclick: guard(() => Store.remove('inbox/' + d.id)) }, 'Remove')))),
@@ -220,8 +220,8 @@ const clash = (a, b) => !!a && !!b && word(a) !== word(b); // both known and dif
 // so two bills from one company on the same day stay apart when their amounts differ.
 function findBill(n, skip) {
   const list = S.bills.filter(b => b.id !== skip && sameCur(b, n) && !clash(b.last4, n.last4) && !clash(b.property, n.property));
-  if (n.type === 'card' && n.last4) {
-    const mine = list.filter(b => b.type === 'card' && b.last4 === n.last4);
+  if (n.type === 'card' && (n.last4 || word(n.biller))) { // a card kept without its number goes by its name
+    const mine = list.filter(b => b.type === 'card' && (n.last4 ? b.last4 === n.last4 : word(b.biller) === word(n.biller)));
     return mine.find(b => b.due && n.due && near(b.due, n.due, 14)) || mine.find(b => b.status !== 'paid' && (!b.due || !n.due));
   }
   const named = b => { const x = word(b.biller), y = word(n.biller); return x && y && (x === y || x.startsWith(y + ' ') || y.startsWith(x + ' ')); };
@@ -405,35 +405,20 @@ async function readAny(file, password) {
   return { text: await file.text() };
 }
 const mask = t => t.replace(/\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{9,}\b/g, m => 'XXXX' + m.replace(/\D/g, '').slice(-4));
-// HDFC deposit advices and HDFC and HSBC card statements always look the same, so they are read here at once.
-function known(t) {
-  const n = s => num((s || '').replace(/,/g, '')), MON = 'JanFebMarAprMayJunJulAugSepOctNovDec';
-  const day = s => { const m = /(\d{1,2}) ([A-Za-z]{3})[a-z]*,? (\d{4})/.exec(s || ''), i = m ? MON.toLowerCase().indexOf(m[2].toLowerCase()) : -1; return i < 0 ? null : `${m[3]}-${pad(i / 3 + 1)}-${pad(m[1])}`; };
-  const none = { kind: 'other', name: '', owner: '', last4: '', currency: 'INR', from: null, to: null, total: null, min: null, due: null, balance: null, property: '', deposits: [] };
-  let m;
-  if (/DEPOSIT CONFIRMATION\/ ?RENEWAL ADVICE/.test(t) && /hdfc/i.test(t)) {
-    const rows = [...t.matchAll(/([\d,]+\.\d\d)\s+(\d\d \w{3} \d{4})\s+[^\n]+?\s+([\d.]+)\s+(\d\d \w{3} \d{4})\s+([\d,]+\.\d\d)/g)];
-    const last4 = /XXXX(\d{4})/.exec(t)?.[1];
-    if (rows.length !== 1 || !last4) return null;
-    m = rows[0];
-    return { ...none, kind: 'deposit', name: 'HDFC', last4, owner: /\b(?:MRS?|MS)\.? ([A-Z ]+?)(?: [SDWC]\/O [^\n]*)?\n/.exec(t)?.[1] || '',
-      deposits: [{ last4, principal: n(m[1]), rate: num(m[3]), start: day(m[2]), maturity: day(m[4]), maturityAmount: n(m[5]), onMaturity: /RENEW PRINCIPAL AND INTEREST/.test(t) ? 'Renews with interest' : /RENEW PRINCIPAL/.test(t) ? 'Renews without interest' : null }] };
-  }
-  if ((m = /TOTAL AMOUNT DUE\s+[^\d\n-]*(-?)\s*([\d,]+\.\d\d)\s+MINIMUM DUE\s+[^\d\n]*([\d,]+\.\d\d)\s+DUE DATE\s+(\d\d \w{3},? \d{4})/.exec(t)) && /HDFC Bank Credit Cards/.test(t)) {
-    const last4 = /\b\d{6,8}X{4,6}(\d{4})\b/.exec(t)?.[1], span = /(\d\d \w{3}, \d{4}) - (\d\d \w{3}, \d{4})/.exec(t);
-    if (!last4) return null;
-    return { ...none, kind: 'card', name: 'HDFC ' + (/^(.{2,30}) Credit Card Statement$/m.exec(t)?.[1] || 'card'), owner: /GSTIN: \w+\n([A-Z ]+)\n/.exec(t)?.[1] || '', last4, total: n(m[2]) * (m[1] ? -1 : 1), min: n(m[3]), due: day(m[4]), from: day(span?.[1]), to: day(span?.[2]) };
-  }
-  if (/www\.hsbc\.co\.in/.test(t) && (m = /(\d\d [A-Z]{3} \d{4})\s+([\d,]+\.\d\d)\s+(\d\d [A-Z]{3} \d{4}) To (\d\d [A-Z]{3} \d{4})\s+([\d,]+\.\d\d)/.exec(t))) {
-    const last4 = /\d\dxx xxxx xxxx (\d{4})/.exec(t)?.[1], net = /NET OUTSTANDING BALANCE\s+([\d,]+\.\d\d)(?!-)/.exec(t)?.[1];
-    if (!last4 || n(net) !== n(m[5])) return null; // the two totals must agree
-    return { ...none, kind: 'card', name: 'HSBC card', owner: /\b(?:MRS?|MS)\.? ([A-Z ]+)\n/.exec(t)?.[1] || '', last4, total: n(m[5]), min: n(m[2]), due: day(m[1]), from: day(m[3]), to: day(m[4]) };
-  }
-  return null;
-}
+// First the readers in read.js, then Claude if a key was added, then the labels in the text. `sure` means it can be saved without asking.
 async function understand(doc) {
-  const t = mask(doc.text), sure = known(t);
-  if (sure) return sure;
+  const t = mask(doc.text), exact = doc.text && Reader.known(t);
+  if (exact) return { ...exact, sure: true };
+  if (doc.text && Reader.receipt(t)) throw { code: 'receipt' };
+  try { return { ...await ask(doc, t), sure: true }; } catch (e) {
+    if (e?.code !== 'no_key') throw e;
+    if (doc.images) throw { code: 'no_key_photo' };
+    const info = Reader.guess(t, doc.file);
+    if (!info) throw { code: 'no_layout' };
+    return { ...info, sure: false };
+  }
+}
+async function ask(doc, t) {
   const body = t.length > 60000 ? t.slice(0, 45000) + '\n[...]\n' + t.slice(-15000) : t;
   const r = await Store.read('details', doc.images ? '' : body, doc.images);
   const dt = v => isDate(v) ? v : null, s = (v, n = 80) => typeof v === 'string' ? v.slice(0, n) : '';
@@ -442,7 +427,8 @@ async function understand(doc) {
     deposits: (Array.isArray(r.deposits) ? r.deposits : []).slice(0, 60).map(d => ({ last4: s(d.last4).replace(/\W/g, '').slice(-4), principal: num(d.principal), rate: num(d.rate), start: dt(d.start), maturity: dt(d.maturity), maturityAmount: num(d.maturity_amount) })) };
 }
 async function entries(doc, info, say) {
-  if (!['card', 'bank'].includes(info.kind)) return { txns: [], partial: false };
+  if (info.txns) return { txns: info.txns.slice(-1500), partial: !!info.left || info.txns.length > 1500 };
+  if (!info.sure || !['card', 'bank'].includes(info.kind)) return { txns: [], partial: false };
   const t = mask(doc.text), parts = [], out = []; let partial = !!doc.partial;
   if (doc.images) parts.push('');
   else for (let i = 0; i < t.length;) { let j = Math.min(i + 14000, t.length); if (j < t.length) { const k = t.lastIndexOf('\n', j); if (k > i) j = k; } parts.push(t.slice(i, j)); i = j; }
@@ -458,9 +444,8 @@ async function entries(doc, info, say) {
   return { txns: out, partial };
 }
 const why = e => ({ rate_limited: 'Too many documents just now. Try again in a few minutes.', no_credit: 'The Claude account that reads documents is out of credit.', bad_key: 'The key for reading documents is not working. Check it in Supabase.',
-  no_key_photo: 'Photos need automatic reading, which is not switched on yet. Type the details in with Add instead.', offline: 'Could not reach the server. Check your connection and try again.', not_allowed: 'Your sign-in has ended. Reload the page and sign in.' })[e?.code] || 'This file could not be read. You can type the details in with Add instead.';
-// Without a reading key, the text waits in the inbox and is read at the next daily check.
-const QUEUED = 'Opened. The details will be filled in at the next daily check.';
+  no_key_photo: 'This is a photo or a scan, so there is no text in it to read. Nothing was saved. The PDF from the bank or company works.', no_layout: 'The app cannot read this layout. Nothing was saved.', receipt: 'This is a receipt for a payment already made, so there is nothing to pay. Nothing was saved.', offline: 'Could not reach the server. Check your connection and try again.', not_allowed: 'Your sign-in has ended. Reload the page and sign in.' })[e?.code] || 'This file could not be read. You can type the details in with Add instead.';
+// Text the app cannot read can be left in the inbox for the next daily check.
 async function queue(doc, file, target) {
   if (doc.images) throw { code: 'no_key_photo' };
   const text = mask(doc.text).slice(0, 400000), hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
@@ -468,16 +453,78 @@ async function queue(doc, file, target) {
   await save('inbox/' + id, { file: mask(file), text, target: target || null, added: today(), done: false });
 }
 
+// A bill from a company already in the app takes its name, home and owner from there, so both end up under one name.
+const digits = s => (s || '').match(/\d{3,}/g) || [];
+function settleBill(info) {
+  if (info.kind === 'card') { // some cards are kept with only the last two numbers
+    const end = b => b.last4 || /(\d{2,4})$/.exec(b.biller)?.[1];
+    const c = S.bills.find(b => b.type === 'card' && end(b) && info.last4 && b.last4 !== info.last4 && info.last4.endsWith(end(b)) && sameCur(b, info) && sameBank(b.biller, info.name));
+    return c ? { ...info, name: c.biller, last4: c.last4 || '', owner: c.owner || info.owner } : info;
+  }
+  if (info.kind !== 'bill' || !word(info.name)) return info;
+  const first = s => word(s).split(' ').slice(0, /^service charge/i.test(s) ? 2 : 1).join(' ');
+  const mine = S.bills.filter(b => b.type !== 'card' && sameCur(b, info) && first(b.biller) === first(info.name)), at = info.property;
+  const homes = [...new Set([...mine, ...S.bills.filter(b => b.type === 'property' && sameCur(b, info))].map(b => b.property).filter(Boolean))];
+  const home = at ? homes.find(h => word(h) === word(at)) || homes.find(h => digits(h).some(d => digits(at).includes(d))) || at : [...new Set(mine.map(b => b.property).filter(Boolean))].length === 1 ? mine.find(b => b.property).property : '';
+  const twin = mine.find(b => !home || !b.property || b.property === home), named = twin && !/^service charge/i.test(info.name) && !twin.biller.includes(',');
+  return { ...info, property: home, name: named ? twin.biller : info.name, owner: twin?.owner || S.bills.find(b => home && b.property === home)?.owner || info.owner };
+}
+
+const here = info => { const x = settleBill(info); return findBill({ ...x, type: x.kind === 'card' ? 'card' : 'home', biller: x.name, amount: x.total }); };
+
+// ---------- checking what was read ----------
+const KINDS = [['card', 'Credit card bill'], ['bill', 'Other bill'], ['deposit', 'Fixed deposit'], ['bank', 'Bank account']];
+// The figures found in a file, to correct before they are saved. Several can be open at once, so nothing here has an id.
+function checkForm(info, save) {
+  info = { ...(info.kind === 'card' ? info : settleBill(info)), kind: KINDS.some(k => k[0] === info.kind) ? info.kind : 'bill' };
+  const box = el('div', {}), err = el('p.late', { role: 'alert' }), go = el('button.go', { type: 'submit' }, 'Save');
+  const get = {}, one = (label, key, v, a) => { const i = el('input', { value: v ?? '', autocomplete: 'off', ...a }); get[key] = () => i.value.trim(); return el('label', {}, label, i); };
+  const pickOne = (label, key, v, opts, change) => { const s = el('select', { onchange: change || null }, opts.map(([k, t]) => el('option', { value: k }, t))); s.value = v; get[key] = () => s.value; return el('label', {}, label, s); };
+  const date = { type: 'date' }, l4 = { inputmode: 'numeric', maxlength: 4 };
+  let fds = [];
+  const draw = () => {
+    const k = info.kind; fds = [];
+    const cur = pickOne('Currency', 'currency', info.currency, CUR.map(c => [c, c]));
+    if (k === 'deposit') {
+      const ds = info.deposits.length ? info.deposits : [{}];
+      box.replaceChildren(el('div.two', {}, one('Bank', 'name', info.name, { required: true }), cur), one('Name on it', 'owner', info.owner),
+        ...ds.map((d, n) => {
+          const g = {}, f = (label, key, v, a) => { const i = el('input', { value: v ?? '', autocomplete: 'off', ...a }); g[key] = () => i.value.trim(); return el('label', {}, label, i); };
+          const keep = ds.length > 1 && el('label.ck', {}, el('input', { type: 'checkbox', checked: true, onchange: e => { g.on = () => e.target.checked; } }), `Deposit ${n + 1} of ${ds.length}`); g.on = () => true; fds.push([g, d]);
+          return el('div.dep', {}, keep, el('div.two', {}, f('Last 4 numbers', 'last4', d.last4, l4), f('Deposit amount', 'principal', d.principal, { ...amt, required: true }), f('Start date', 'start', d.start, date), f('Maturity date', 'maturity', d.maturity, date), f('Maturity amount', 'maturityAmount', d.maturityAmount, amt), f('Interest % a year', 'rate', d.rate, amt)));
+        }));
+    } else if (k === 'bank') box.replaceChildren(el('div.two', {}, one('Bank', 'name', info.name, { required: true }), one('Last 4 numbers', 'last4', info.last4, { ...l4, required: true }), one('Balance', 'balance', info.balance, { ...amt, required: true }), cur, one('Balance on', 'to', info.to, date), one('Name on it', 'owner', info.owner)));
+    else {
+      const old = info.due && days(info.due) < 0, paid = el('input', { type: 'checkbox', checked: !!old && days(info.due) < -30 }); get.paid = () => paid.checked;
+      box.replaceChildren(el('div.two', {}, one(k === 'card' ? 'Bank' : 'Who it is to', 'name', info.name, { required: true }), k === 'card' ? one('Last 4 numbers of the card', 'last4', info.last4, { ...l4, required: true }) : one('Home, if it is for one', 'property', info.property),
+        one('Amount', 'total', info.total, { ...amt, required: true }), cur, one('Due date', 'due', info.due, { ...date, required: true }), k === 'card' ? one('Least you can pay', 'min', info.min, amt) : null), old ? el('label.ck', {}, paid, 'Already paid') : '');
+    }
+  };
+  const type = pickOne('What is it?', 'kind', info.kind, KINDS, e => { info.kind = e.target.value; draw(); }); draw();
+  const form = el('form.check', { onsubmit: async e => {
+    e.preventDefault(); err.textContent = '';
+    const v = k => get[k]?.() || '', kind = v('kind'), many = kind === 'deposit' ? fds.filter(([g]) => g.on()).map(([g, d]) => ({ ...d, last4: g.last4(), principal: num(g.principal()), rate: num(g.rate()), start: g.start() || null, maturity: g.maturity() || null, maturityAmount: num(g.maturityAmount()) })) : [];
+    const bad = kind === 'deposit' ? !many.length || many.some(d => d.principal == null) : num(v(kind === 'bank' ? 'balance' : 'total')) == null;
+    if (bad) { err.textContent = kind === 'deposit' && !many.length ? 'Tick at least one deposit.' : 'Type the amount as a number.'; return; }
+    go.disabled = true;
+    try { await save({ ...info, kind, name: v('name'), currency: v('currency'), last4: kind === 'deposit' ? many[0].last4 : kind === 'bill' ? '' : v('last4'), property: v('property'), owner: get.owner && ['bank', 'deposit'].includes(kind) ? v('owner') : info.owner,
+      total: ['card', 'bill'].includes(kind) ? num(v('total')) : null, min: kind === 'card' ? num(v('min')) : null, due: ['card', 'bill'].includes(kind) ? v('due') || null : null, paid: ['card', 'bill'].includes(kind) && !!get.paid?.(), balance: kind === 'bank' ? num(v('balance')) : null, to: kind === 'bank' ? v('to') || null : info.to || null, deposits: many }); }
+    catch (x) { console.error(x?.code || x?.name); err.textContent = 'That did not save. Check your connection and try again.'; go.disabled = false; }
+  } }, type, box, err, el('div.act', {}, go, el('button', { type: 'button', onclick: () => form.dispatchEvent(new Event('leave')) }, 'Do not save')));
+  return form;
+}
+
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
 async function store(info, file, txns, partial) {
-  const owner = info.owner ? info.owner.replace(/\s+/g, ' ').trim().replace(/\b(mr|mrs|ms)\.?\s+/i, '').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : '';
-  const family = ow => [...S.bills, ...S.deposits].map(x => x.owner).find(o => o && ow && o.toLowerCase() === ow.toLowerCase()) || ow;
+  const clean = o => (o || '').replace(/\s+/g, ' ').trim().replace(/\b(mr|mrs|ms)\.?\s+/i, '').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+  info = settleBill(info);
+  const owner = clean(info.owner), family = ow => [...S.bills, ...S.deposits].map(x => x.owner).find(o => o && ow && o.toLowerCase() === ow.toLowerCase()) || ow;
   const earlier = info.kind === 'card' && info.last4 ? S.bills.find(b => b.type === 'card' && b.last4 === info.last4) : null;
   const who = earlier?.owner || family(owner), done = [], again = same => same ? ' (already here, so it was updated)' : '';
   if ((info.kind === 'card' || info.kind === 'bill') && (info.total != null || info.due)) {
     const type = info.kind === 'card' ? 'card' : info.property || info.currency === 'AED' ? 'property' : 'home';
     const same = findBill({ type, biller: info.name, last4: info.last4, property: info.property, currency: info.currency, amount: info.total, due: info.due });
-    const paidOff = info.total != null && info.total <= 0;
+    const paidOff = info.paid || (info.total != null && info.total <= 0);
     const d = { amount: info.total ?? same?.amount ?? null, minDue: info.min ?? same?.minDue ?? null, due: info.due || same?.due || null, dueEstimated: !info.due && !!same?.dueEstimated, currency: info.currency, lock: null };
     await save('bills/' + (same?.id || freshId('bills', slug(`${info.name} ${info.last4} ${info.due || info.to || today()}`))), same ? { ...d, ...(paidOff ? { status: 'paid' } : {}) }
       : { ...d, biller: earlier?.biller || (info.kind === 'card' ? `${info.name} ${info.last4}`.trim() : info.name || 'Bill'), group: earlier?.group, type, owner: who, property: info.property, last4: info.last4, status: paidOff ? 'paid' : 'open', autopay: false });
@@ -489,7 +536,7 @@ async function store(info, file, txns, partial) {
     done.push(newer ? `Balance of ${money(info.balance, info.currency)}${again(same)}` : 'Older statement, so the balance was left as it is');
   }
   for (const f of info.deposits) if (f.principal != null) {
-    const n = { ...f, booked: f.start, bank: info.name, currency: info.currency, owner: who }, same = findDeposit(n);
+    const who = family(clean(f.owner)) || family(owner), n = { ...f, booked: f.start, bank: info.name, currency: info.currency, owner: who }, same = findDeposit(n);
     const t = newTerm(same || {}, n), old = same && t.principal === undefined;
     await save('deposits/' + (same?.id || freshId('deposits', slug(`fd ${info.name} ${f.last4 || f.start || ''} ${f.principal}`))), same ? t : { ...t, bank: info.name || 'Bank', last4: f.last4 || '', owner: who, currency: info.currency });
     done.push(old ? `Older advice for deposit ${f.last4}, so nothing was changed` : `Deposit of ${money(f.principal, info.currency)}${f.maturity ? ', matures ' + show(f.maturity) : ''}${t.past ? ' (renewed, so the same entry was updated)' : again(same)}`);
@@ -511,29 +558,49 @@ async function readFiles(files) {
   if (!files.length) return;
   const list = el('div', {}), close = el('button.go', { disabled: true, onclick: shut }, 'Reading…');
   sheet(files.length > 1 ? `Reading ${files.length} files` : 'Reading your file', list, el('div.act', {}, close));
+  let busy = true, open = 0; // forms still waiting for Save
+  const settle = () => { close.disabled = busy; close.textContent = busy ? 'Reading…' : open ? 'Close without saving' : 'Done'; close.className = open ? '' : 'go'; };
   const used = vault.all(); // saved passwords first, then any typed for this batch
   for (const file of files) {
-    const st = el('p.m', {}, 'Opening'), line = el('div', { style: 'padding:10px 0;border-bottom:1px solid var(--line)' }, el('b', { style: 'overflow-wrap:anywhere' }, file.name), st); list.append(line);
+    const st = el('p.m', { role: 'status' }, 'Opening'), line = el('div.file', {}, el('b', {}, file.name), st); list.append(line);
+    const say = (m, c = 'm') => { st.textContent = m; st.className = c; };
+    let doc = null, typed = null;
+    const put = async info => {
+      const { txns, partial } = await entries(doc || { text: '' }, info, say), done = await store(info, file.name, txns, partial);
+      if (typed) await keep(groupOf(info), typed);
+      say(done.length ? 'Saved. ' + done.join('. ') + (txns.length ? `. Entries saved: ${done.entries}.` + (done.skipped ? ` Already here from another statement: ${done.skipped}.` : '') : '.') + (info.left ? ' The first entry was left out, because the file does not show if it was money in or out.' : partial ? ' Some pages could not be read.' : '') : 'No bill, balance or deposit was found in this file, so nothing was saved.', done.length ? 'good' : 'm');
+    };
+    const check = info => {
+      const f = checkForm(info, async x => { await put(x); f.remove(); open--; settle(); });
+      f.addEventListener('leave', () => { f.remove(); open--; settle(); say('Not saved'); });
+      open++; settle(); line.append(f);
+    };
     try {
-      let doc = null, skipped = false, typed = null;
+      let skipped = false;
       for (const pw of [undefined, ...used]) { try { doc = await readAny(file, pw); break; } catch (e) { if (!(e instanceof Locked)) throw e; } }
       while (!doc && !skipped) {
-        st.textContent = 'This file has a password.';
+        say('This file has a password.');
         const pw = await askPw(line);
         if (pw == null) { skipped = true; break; }
-        try { doc = await readAny(file, pw); used.push(typed = pw); } catch (e) { if (!(e instanceof Locked)) throw e; st.textContent = 'That password did not open it.'; }
+        try { doc = await readAny(file, pw); used.push(typed = pw); } catch (e) { if (!(e instanceof Locked)) throw e; say('That password did not open it.'); }
       }
-      if (skipped) { st.textContent = 'Skipped'; continue; }
-      st.textContent = 'Reading the details';
-      let info;
-      try { info = await understand(doc); } catch (e) { if (e?.code !== 'no_key') throw e; await queue(doc, file.name); if (typed) await keep(mask(file.name), typed); st.textContent = QUEUED; continue; }
-      if (typed) await keep(groupOf(info), typed);
-      const { txns, partial } = await entries(doc, info, m => st.textContent = m);
-      const done = await store(info, file.name, txns, partial);
-      st.textContent = done.length ? done.join('. ') + (txns.length ? `. Entries saved: ${done.entries}.` + (done.skipped ? ` Already here from another statement: ${done.skipped}.` : '') : '.') + (partial ? ' Some pages could not be read.' : '') : 'No bill, balance or deposit was found in this file, so nothing was saved.';
-    } catch (e) { console.error(e?.code || e?.name || 'read failed'); st.textContent = why(e); st.className = 'late'; }
+      if (skipped) { say('Skipped'); continue; }
+      doc.file = file.name; say('Reading the details');
+      const info = await understand(doc);
+      if (info.kind === 'bill' && info.total != null && info.total <= 0) say(info.total < 0 ? `This bill has ${money(-info.total, info.currency)} in credit, so there is nothing to pay. Nothing was saved.` : 'Nothing is left to pay on this bill. Nothing was saved.');
+      else if (!info.sure) { say('Here is what the app read. Check it, then save.', 'look'); check(info); }
+      else if (info.due && days(info.due) < 0 && !here(info)) { say('The due date has passed. Check it, then save.', 'look'); check(info); }
+      else await put(info);
+    } catch (e) {
+      console.error(e?.code || e?.name || 'read failed'); say(why(e), 'late');
+      if (['no_layout', 'no_key_photo'].includes(e?.code)) {
+        const more = el('div.act', { style: 'margin-top:10px' }, el('button', { onclick: () => { more.remove(); say('Type the details in, then save.', 'look'); check({ kind: 'bill', name: '', owner: '', last4: '', currency: 'INR', property: '', deposits: [] }); } }, 'Type it in'),
+          e.code === 'no_layout' && el('button', { onclick: guard(async () => { await queue(doc, file.name); if (typed) await keep(mask(file.name), typed); more.remove(); say('Left for the next daily check, which will try to read it.'); }) }, 'Leave it for the daily check'));
+        line.append(more);
+      }
+    }
   }
-  close.disabled = false; close.textContent = 'Done';
+  busy = false; settle();
 }
 function askPw(line) {
   return new Promise(ok => {
@@ -599,8 +666,13 @@ function passwordsForm() {
 async function openLocked(x, pw) {
   const doc = await readPdf(await Store.file(x.lock.path), pw), old = x.lock.path, path = (x.biller ? 'bills/' : 'deposits/') + x.id, group = x.lock.group;
   let info;
-  try { info = await understand(doc); } catch (e) {
-    if (e?.code !== 'no_key') throw e;
+  try {
+    info = await understand(doc);
+    // Nobody checks these, so a reading by labels counts only when it agrees with what the email said
+    const f = info.deposits[0], fits = x.biller ? info.total != null && (info.last4 && x.last4 ? info.last4.endsWith(x.last4) : info.due && info.due === x.due) : f && f.last4 === x.last4 && f.principal != null && f.maturityAmount != null;
+    if (!info.sure && !fits) throw { code: 'no_layout' };
+  } catch (e) {
+    if (!['no_layout', 'receipt'].includes(e?.code)) throw e;
     await queue(doc, x.lock.file, path);
     await save(path, { group, lock: { ...x.lock, queued: true } });
     x.lock = null; Store.dropFile(old); return 'wait';
@@ -717,7 +789,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '8';
+const VERSION = '9';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

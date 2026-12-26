@@ -65,6 +65,7 @@ input,select,textarea{display:block;width:100%;min-height:46px;margin-top:4px;bo
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
 .ck{display:flex;gap:10px;align-items:center;min-height:44px}.ck input{width:22px;min-height:22px;margin:0}
 .act{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.file{padding:12px 0;border-bottom:1px solid var(--line)}.file b{overflow-wrap:anywhere}.file .look{color:var(--ink);font-weight:600}.file .good{color:var(--ink);font-weight:600}.check{margin-top:4px}.dep{margin-top:14px;padding-top:4px;border-top:1px solid var(--line)}@media(max-width:480px){.check .two{grid-template-columns:1fr}}
 a{color:inherit}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line)}td:last-child,th:last-child{text-align:right;white-space:nowrap;padding-right:0}
 #toast{position:fixed;z-index:20;left:50%;bottom:92px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 8px 8px 18px;border-radius:12px;display:flex;gap:10px;align-items:center;width:max-content;max-width:calc(100vw - 24px)}#toast[hidden]{display:none}#toast button{background:none;border:0;color:inherit;text-decoration:underline}
 </style></head><body class="out">
@@ -76,7 +77,8 @@ a{color:inherit}.scroll{overflow-x:auto}table{width:100%;border-collapse:collaps
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <input type="file" id="file" multiple hidden accept=".pdf,.csv,.txt,.xls,.xlsx,image/jpeg,image/png,image/webp">
-<script src="lib/supabase.js?v=8"></script>
-<script src="data.js?v=8"></script>
-<script src="app.js?v=8"></script>
+<script src="lib/supabase.js?v=9"></script>
+<script src="data.js?v=9"></script>
+<script src="read.js?v=9"></script>
+<script src="app.js?v=9"></script>
 </body></html>

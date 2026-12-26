@@ -10,11 +10,13 @@ This repository holds no family data, passwords or secret keys. The Supabase add
 2. **Functions:** deploy `supabase/functions/family-money-read` with JWT checking on and `family-money-mail` with JWT checking off.
 3. **Sign-ins:** in Supabase open Authentication, URL Configuration, and add the app's address under Redirect URLs. Each member then opens the app, taps First time here and chooses a password. Only emails in `family_money_members` can see data. Supabase's built-in email reaches only people in the Supabase organization; for anyone else use Authentication, Users, Add user.
 4. **Pages:** in GitHub open Settings, Pages, and deploy the `main` branch from `/ (root)`.
-5. **Instant reading (optional, paid):** in Supabase open Edge Functions, Secrets, and add `ANTHROPIC_API_KEY`. Without it, documents wait in the app until the next daily check.
+5. **Instant reading (optional, paid):** in Supabase open Edge Functions, Secrets, and add `ANTHROPIC_API_KEY`. Without it the app still reads most PDFs by itself; the key adds photos, scans and unusual layouts.
 
 ## How documents are read
 
-Files are opened in the browser. HDFC deposit advices and HDFC and HSBC card statements are read right there. For anything else, long card and account numbers are masked, then the text goes to `family-money-read`, which asks Claude for the details. The uploaded file is not stored. Statements that arrive by email stay in a private Supabase folder, still password protected, until they are unlocked.
+Files are opened in the browser. `read.js` reads them right there, at no cost. Layouts it knows, where the figures can be checked against each other, are saved at once: HDFC deposit advices and deposit lists, HDFC and HSBC cards, Empower, DEWA, Dubai service charges, Airtel, and bank statements whose running balance adds up. Anything else is read by its labels and shown in a form to check before saving. If nothing can be read, the app says so at once and offers to type it in or leave it for the daily check.
+
+With `ANTHROPIC_API_KEY` set, layouts `read.js` does not know go to `family-money-read`, which asks Claude for the details. Long card and account numbers are masked first. The uploaded file is not stored. Statements that arrive by email stay in a private Supabase folder, still password protected, until they are unlocked.
 
 ## No duplicates
 
@@ -35,6 +37,7 @@ Raise the version number in `version.txt`, in `VERSION` in `app.js`, and in the 
 | File | What it is |
 |---|---|
 | `index.html`, `app.js` | The screens |
+| `read.js` | Reads bills, deposits and statements in the browser |
 | `data.js` | Sign-in, saving, and calls to Supabase |
 | `lib/` | supabase-js 2.121.0, pdf.js 4.10.38, SheetJS 0.18.5 |
 | `supabase/` | Database setup and the two server functions |
