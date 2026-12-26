@@ -456,7 +456,7 @@ function authForm(title, fields, button, onsubmit, links, msg) {
     }
   } }, fields.includes('mail') && el('label', {}, 'Email', el('input', { id: 's-mail', type: 'email', autocomplete: 'username', required: true })),
     fields.includes('pw') && el('label', {}, 'Password', el('input', { id: 's-pw', type: 'password', autocomplete: 'current-password', required: true })),
-    fields.includes('new') && el('label', {}, 'New password, at least 12 characters', el('input', { id: 's-pw', type: 'password', autocomplete: 'new-password', minlength: 12, required: true })),
+    fields.includes('new') && el('label', {}, 'New password, at least 9 characters', el('input', { id: 's-pw', type: 'password', autocomplete: 'new-password', minlength: 9, required: true })),
     err, el('div.act', {}, go, links)));
 }
 const link = (t, f) => el('button.t', { type: 'button', onclick: f }, t);
