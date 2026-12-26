@@ -8,7 +8,7 @@ This repository holds no family data, passwords or secret keys. The Supabase add
 
 1. **Database:** run `supabase/schema.sql` once in the Supabase SQL Editor, and add each member's email as its first lines show.
 2. **Functions:** deploy `supabase/functions/family-money-read` with JWT checking on and `family-money-mail` with JWT checking off.
-3. **Sign-ins:** in Supabase open Authentication, URL Configuration, and set the Site URL to the app's address. Each member then opens the app, taps First time here and chooses a password. Only emails in `family_money_members` can see data. Supabase's built-in email reaches only people in the Supabase organization; for anyone else use Authentication, Users, Add user.
+3. **Sign-ins:** in Supabase open Authentication, URL Configuration, and add the app's address under Redirect URLs. Each member then opens the app, taps First time here and chooses a password. Only emails in `family_money_members` can see data. Supabase's built-in email reaches only people in the Supabase organization; for anyone else use Authentication, Users, Add user.
 4. **Pages:** in GitHub open Settings, Pages, and deploy the `main` branch from `/ (root)`.
 5. **Instant reading (optional, paid):** in Supabase open Edge Functions, Secrets, and add `ANTHROPIC_API_KEY`. Without it, documents wait in the app until the next daily check.
 
