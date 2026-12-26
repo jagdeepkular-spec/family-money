@@ -13,6 +13,22 @@ const el = (t, a, ...kids) => {
   return e;
 };
 
+// Small line icons and coloured badges, so each kind of thing is easy to spot
+const ICONS = {
+  card: 'M3 6h18v12H3zM3 10h18M6 15h4', property: 'M5 21V4h9v17M14 9h5v12M3 21h18M8 8h3M8 12h3M8 16h3', home: 'M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6',
+  doc: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6'
+};
+function icon(name) {
+  const N = 'http://www.w3.org/2000/svg', s = document.createElementNS(N, 'svg'), p = document.createElementNS(N, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name] || ICONS.doc); s.append(p); return s;
+}
+const badge = kind => el('span.i.' + (ICONS[kind] ? kind : 'doc'), {}, icon(kind));
+const BANKS = { hdfc: ['HD', 'b1'], icici: ['IC', 'b2'], indusind: ['II', 'b3'], axis: ['AX', 'b4'], hsbc: ['HS', 'b5'] };
+function bankBadge(name) {
+  const [t, c] = BANKS[(name || '').toLowerCase().split(' ')[0]] || [(name || '?').slice(0, 2).toUpperCase(), 'b0'];
+  return el('span.i.' + c, { 'aria-hidden': 'true' }, t);
+}
+
 const S = { bills: null, accounts: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', type: 'all', who: 'all', edit: null };
 const TYPES = { card: 'Credit card', property: 'Dubai property', home: 'Home and other' };
 const CUR = ['INR', 'AED', 'CAD', 'USD'];
@@ -42,20 +58,21 @@ const open = () => S.bills.filter(b => b.status !== 'paid');
 const byDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999');
 const upcoming = () => open().filter(b => isDate(b.due) && days(b.due) >= 0).sort(byDue);
 const late = () => open().filter(b => isDate(b.due) && days(b.due) < 0 && !b.autopay).sort(byDue);
-const locked = () => [...open(), ...S.deposits].filter(x => x.lock && !x.lock.queued);
+const locked = () => [...open(), ...S.deposits.filter(d => !d.closed)].filter(x => x.lock && !x.lock.queued);
 
 function billRow(b) {
   const isPaid = b.status === 'paid', od = !isPaid && isDate(b.due) && days(b.due) < 0 && !b.autopay;
   const sub = [b.owner, b.property, b.autopay && !isPaid && 'Pays automatically'].filter(Boolean).join(' · ') || TYPES[b.type];
   const dueTxt = isPaid ? 'Paid' + (b.paidOn ? ' ' + show(b.paidOn) : '') : isDate(b.due) ? `${b.dueEstimated ? 'About ' : ''}${show(b.due)}, ${when(b.due)}` : 'No date yet';
-  return el('div.row', {},
+  const n = isDate(b.due) ? days(b.due) : null, pill = isPaid ? '.ok' : od ? '.bad' : n == null || n < 0 ? '' : n <= 3 ? '.bad' : n <= 14 ? '.soon' : '.calm';
+  return el('div.row', {}, badge(b.type),
     el('button.n', { onclick: () => billForm(b) }, b.biller, el('span', {}, sub)),
-    el('div.a', {}, b.amount != null ? money(b.amount, b.currency) : 'Amount needed', el('span' + (od ? '.late' : ''), {}, dueTxt)),
+    el('div.a', {}, b.amount != null ? money(b.amount, b.currency) : 'Amount needed', el('span.pill' + pill, {}, dueTxt)),
     b.lock?.queued && !isPaid ? el('span.m', {}, 'Being read') : b.lock && !isPaid ? el('button', { onclick: () => unlockForm(b.lock.group) }, 'Unlock')
       : el('button', { onclick: () => pay(b, !isPaid) }, isPaid ? 'Undo' : 'Mark paid'));
 }
-const section = (title, list, note) => list.length ? [el('h2', {}, title), note && el('p.m', {}, note), ...list.map(billRow)] : [];
-const sums = (label, pairs) => pairs.length ? [el('div', {}, el('small', {}, label), el('p', {}, pairs.map(([c, n]) => el('b', {}, money(n, c)))))] : [];
+const section = (title, list, note) => list.length ? [el('h2', {}, title), note && el('p.m', {}, note), el('div.list', {}, list.map(billRow))] : [];
+const sums = (label, pairs, cls) => pairs.length ? [el('div.' + cls, {}, el('small', {}, label), el('p', {}, pairs.map(([c, n]) => el('b', {}, money(n, c)))))] : [];
 
 function unlockAsk() {
   const n = locked().length;
@@ -77,7 +94,7 @@ const views = {
         el('div.act', {}, next.lock && !next.lock.queued ? el('button', { onclick: () => unlockForm(next.lock.group) }, 'Unlock amount') : el('button', { onclick: () => pay(next, true) }, 'Mark paid'),
           el('button.t', { onclick: () => billForm(next) }, 'Details')))
         : el('section.hero', {}, el('div.big', {}, 'Nothing due'), el('p', {}, 'New bills appear here when they reach your email or you add them.')),
-      month.length > 0 && el('div.sums', {}, sums('Due in the next 30 days', totals(month, b => b.amount))),
+      month.length > 0 && el('div.sums', {}, sums('Due in the next 30 days', totals(month, b => b.amount), 'coral')),
       unknown > 0 && el('p.m', {}, `${unknown} more ${unknown === 1 ? 'bill is' : 'bills are'} due with no amount yet, so the real total is higher.`),
       unlockAsk() || (!vault.names().length && passwordsAsk()),
       ...section('Coming up', [...od, ...up].filter(b => b !== next).slice(0, 6)),
@@ -102,17 +119,18 @@ const views = {
       whoChips(S.bills), ...(body.length ? body : [el('p', {}, 'No bills here.')]), syncNote()];
   },
   savings() {
-    const f = x => S.who === 'all' || x.owner === S.who;
-    const fd = S.deposits.filter(f).sort((a, b) => (a.maturity || '9' + (b.booked || '')).localeCompare(b.maturity || '9' + (a.booked || ''))), old = fd.filter(matured), now = fd.filter(d => !matured(d));
-    return [el('h1', {}, 'Savings'), savingsSums(f), whoChips([...S.deposits, ...S.accounts]), unlockAsk(),
+    const f = x => (S.who === 'all' || x.owner === S.who) && !x.closed;
+    const fd = S.deposits.filter(f).sort((a, b) => (a.maturity || '9' + (b.booked || '')).localeCompare(b.maturity || '9' + (a.booked || ''))), ask = fd.filter(d => d.check), old = fd.filter(d => !d.check && matured(d)), now = fd.filter(d => !d.check && !matured(d));
+    return [el('h1', {}, 'Savings'), savingsSums(f), whoChips([...S.deposits.filter(d => !d.closed), ...S.accounts]), unlockAsk(),
       el('h2', {}, 'Fixed deposits'),
-      now.length ? now.map(fdRow) : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
-      old.length > 0 && [el('h2', {}, 'Past their maturity date'), el('p.m', {}, 'These are not in the totals above, because the papers here are for the earlier term. If the bank renewed one, upload its new advice. If it was paid out, delete it.'), ...old.map(fdRow)],
+      now.length ? el('div.list', {}, now.map(fdRow)) : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
+      ask.length > 0 && [el('h2', {}, 'Are these still running?'), el('p.m', {}, 'Your email does not say for sure, so they are not in the totals above. Answer once and they move to the right place.'), el('div.list', {}, ask.map(fdRow))],
+      old.length > 0 && [el('h2', {}, 'Past their maturity date'), el('p.m', {}, 'These are not in the totals above, because the papers here are for the earlier term. If the bank renewed one, upload its new advice. If it was paid out, tap It was closed.'), el('div.list', {}, old.map(fdRow))],
       el('h2', {}, 'Bank accounts'),
-      S.accounts.filter(f).length ? S.accounts.filter(f).map(a => el('div.row', {},
+      S.accounts.filter(f).length ? el('div.list', {}, S.accounts.filter(f).map(a => el('div.row', {}, bankBadge(a.bank),
         el('button.n', { onclick: () => acctForm(a) }, `${a.bank} ${a.last4 || ''}`, el('span', {}, a.owner || a.kind || 'Account')),
         el('div.a', {}, a.balance != null ? money(a.balance, a.currency) : 'No balance', el('span', {}, a.asOf ? 'on ' + show(a.asOf) : '')),
-        el('button', { onclick: () => acctForm(a) }, 'Edit')))
+        el('button', { onclick: () => acctForm(a) }, 'Edit'))))
         : el('div.ask', {}, el('div', {}, el('b', {}, 'No bank accounts yet'), el('p.m', {}, 'Upload the latest statement for each account. The balance and transactions are read for you.')), el('button.go', { onclick: pick }, 'Upload statement'))];
   },
   documents() {
@@ -126,24 +144,28 @@ const views = {
       el('p.m', {}, 'Claude reads the text of each file to pick out the details. Long account and card numbers are hidden first. The app keeps those details, not your upload.'),
       passwordsAsk() || el('p', {}, el('button.t', { style: 'padding-left:0', onclick: passwordsForm }, 'Statement passwords')),
       S.inbox.length > 0 && el('h2', {}, 'Waiting to be read'),
-      ...S.inbox.map(d => el('div.row', {}, el('div', {}, el('b', {}, d.file), el('div.m', {}, 'Read at the next daily check')), el('span'), el('button', { onclick: guard(() => Store.remove('inbox/' + d.id)) }, 'Remove'))),
+      S.inbox.length > 0 && el('div.list', {}, S.inbox.map(d => el('div.row', {}, badge('doc'), el('div.n', {}, d.file, el('span', {}, 'Read at the next daily check')), el('span'), el('button', { onclick: guard(() => Store.remove('inbox/' + d.id)) }, 'Remove')))),
       list.length > 0 && el('h2', {}, 'Read so far'),
-      ...list.map(d => el('div.row', {}, el('button.n', { onclick: () => docView(d) }, d.title || d.file, el('span', {}, [d.owner, d.from && d.to && `${show(d.from)} to ${show(d.to)}`].filter(Boolean).join(' · ') || d.file)),
-        el('div.a', {}, (d.txns || []).length ? `${d.txns.length} ${d.txns.length === 1 ? 'entry' : 'entries'}` : '', el('span', {}, 'added ' + show(d.added))), el('button', { onclick: () => docView(d) }, 'View')))];
+      list.length > 0 && el('div.list', {}, list.map(d => el('div.row', {}, badge('doc'), el('button.n', { onclick: () => docView(d) }, d.title || d.file, el('span', {}, [d.owner, d.from && d.to && `${show(d.from)} to ${show(d.to)}`].filter(Boolean).join(' · ') || d.file)),
+        el('div.a', {}, (d.txns || []).length ? `${d.txns.length} ${d.txns.length === 1 ? 'entry' : 'entries'}` : '', el('span', {}, 'added ' + show(d.added))), el('button', { onclick: () => docView(d) }, 'View'))))];
   }
 };
 function savingsSums(f = () => true) {
-  const fd = S.deposits.filter(d => f(d) && !matured(d));
-  const all = [...sums('In fixed deposits', totals(fd, d => d.principal)), ...sums('At maturity', totals(fd, d => d.maturityAmount)), ...sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance))];
+  const fd = S.deposits.filter(d => f(d) && !d.closed && !d.check && !matured(d)), known = fd.filter(d => d.maturityAmount != null).length;
+  const all = [...sums('In fixed deposits', totals(fd, d => d.principal), 'teal'), ...sums(known < fd.length ? `At maturity, for the ${known} of ${fd.length} known so far` : 'At maturity', totals(fd, d => d.maturityAmount), 'leaf'), ...sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance), 'blue')];
   return all.length ? el('div.sums', {}, all) : null;
 }
 const matured = d => isDate(d.maturity) && days(d.maturity) < 0;
 function fdRow(d) {
   const fact = (label, v, cls = '') => el('div', {}, el('dt', {}, label), el('dd' + cls, {}, v)), amount = n => n != null ? money(n, d.currency) : 'Not known';
-  return el('div.fd', {},
+  const done = !matured(d) && isDate(d.booked) && isDate(d.maturity) ? Math.min(100, Math.max(2, Math.round(100 * -days(d.booked) / Math.max(1, days(d.maturity) - days(d.booked))))) : null;
+  return el('div.fd', {}, bankBadge(d.bank),
     el('button.n', { onclick: () => fdForm(d) }, `${d.bank} deposit ${d.last4 || ''}`, el('span', {}, [d.owner, d.rate != null && d.rate + '% a year', d.onMaturity].filter(Boolean).join(' · '))),
     d.lock?.queued ? el('span.m', {}, 'Being read') : d.lock ? el('button', { onclick: () => unlockForm(d.lock.group) }, 'Unlock') : el('button', { onclick: () => fdForm(d) }, 'Edit'),
-    el('dl', {}, fact('Deposited', amount(d.principal)), fact('Started', full(d.booked)), fact(matured(d) ? 'Matured' : 'Matures', full(d.maturity), matured(d) ? '.late' : ''), fact('Maturity amount', amount(d.maturityAmount))));
+    el('dl', {}, fact('Deposited', amount(d.principal)), fact('Started', full(d.booked)), fact(matured(d) ? 'Matured' : 'Matures', full(d.maturity), matured(d) ? '.late' : ''), fact('Maturity amount', amount(d.maturityAmount))),
+    done != null && el('div.term', {}, el('div.bar', { 'aria-hidden': 'true' }, el('i', { style: `width:${done}%` })), el('span', {}, days(d.maturity) === 0 ? 'Matures today' : `Matures ${when(d.maturity)}`)),
+    (d.check || matured(d)) && el('div.sure', {}, d.check && el('p', {}, d.check), d.check && el('button.go', { onclick: () => settle(d, { check: null }, 'is in your totals now') }, 'Still running'),
+      el('button', { onclick: () => settle(d, { closed: true, check: null }, 'marked as closed') }, 'It was closed')));
 }
 function chips(key, opts) { return el('div.chips', { role: 'group' }, opts.map(([v, t]) => el('button', { 'aria-pressed': String(S[key] === v), onclick: () => { S[key] = v; render(); } }, t))); }
 function whoChips(list) {
@@ -170,11 +192,81 @@ const pay = guard(async (b, yes) => {
   await save('bills/' + b.id, { status: yes ? 'paid' : 'open', paidOn: yes ? today() : null });
   toast(yes ? `${b.biller} marked paid` : `${b.biller} is open again`, yes && (() => pay(b, false)));
 });
+// Closed deposits stay on record, hidden, so an old email never brings them back.
+const settle = guard(async (d, change, said) => {
+  await save('deposits/' + d.id, change);
+  toast(`${d.bank} deposit ${d.last4 || ''} ${said}`, () => guard(save)('deposits/' + d.id, { check: d.check || null, closed: false }));
+});
 let tt;
 function toast(msg, undo) {
   const t = $('#toast'); clearTimeout(tt);
   t.replaceChildren(el('span', { style: 'padding:8px 8px 8px 0' }, msg), undo ? el('button', { onclick: () => { t.hidden = true; undo(); } }, 'Undo') : '');
   t.hidden = false; tt = setTimeout(() => t.hidden = true, 6000);
+}
+
+// ---------- the same thing is never added twice ----------
+const word = s => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
+const near = (a, b, n) => Math.abs(asDate(a) - asDate(b)) <= n * 864e5;
+const plus = (s, n) => { const d = asDate(s); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const sameCur = (a, b) => (a.currency || 'INR') === (b.currency || 'INR');
+const sameBank = (a, b) => { const x = word(a).split(' ')[0], y = word(b).split(' ')[0]; return !x || !y || x === y; };
+const clash = (a, b) => !!a && !!b && word(a) !== word(b); // both known and different
+// A card has one bill a month. Any other bill matches on who it is to, its amount and its due date,
+// so two bills from one company on the same day stay apart when their amounts differ.
+function findBill(n, skip) {
+  const list = S.bills.filter(b => b.id !== skip && sameCur(b, n) && !clash(b.last4, n.last4) && !clash(b.property, n.property));
+  if (n.type === 'card' && n.last4) {
+    const mine = list.filter(b => b.type === 'card' && b.last4 === n.last4);
+    return mine.find(b => b.due && n.due && near(b.due, n.due, 14)) || mine.find(b => b.status !== 'paid' && (!b.due || !n.due));
+  }
+  const named = b => { const x = word(b.biller), y = word(n.biller); return x && y && (x === y || x.startsWith(y + ' ') || y.startsWith(x + ' ')); };
+  return list.find(b => named(b) && (b.due && n.due ? near(b.due, n.due, 5) && (b.amount === n.amount || b.amount == null || n.amount == null) : b.status !== 'paid' && (b.amount === n.amount || b.amount == null)))
+    || list.find(b => n.due && b.due === n.due && n.amount != null && b.amount === n.amount && n.amount % 1 !== 0); // the same company under another name
+}
+// The same number at the same bank is the same deposit, also when it was renewed for a new term.
+function findDeposit(n, skip) {
+  const list = S.deposits.filter(d => d.id !== skip && sameCur(d, n) && sameBank(d.bank, n.bank));
+  return list.find(d => {
+    if (!n.last4 || d.last4 !== n.last4) return false;
+    if (d.principal == null || !d.booked || !n.booked || near(d.booked, n.booked, 5)) return true;
+    const [early, next] = d.booked < n.booked ? [d, n] : [n, d];
+    return !early.maturity || next.booked >= plus(early.maturity, -3); // terms that overlap belong to two deposits
+  }) || list.find(d => (!n.last4 || !d.last4) && !clash(d.owner, n.owner) && n.principal != null && d.principal === n.principal && n.booked && d.booked === n.booked && (d.maturity || null) === (n.maturity || null));
+}
+const findAccount = (n, skip) => S.accounts.find(a => a.id !== skip && n.last4 && a.last4 === n.last4 && sameCur(a, n) && sameBank(a.bank, n.bank));
+const term = d => ({ principal: d.principal, rate: d.rate ?? null, booked: d.booked ?? null, maturity: d.maturity ?? null, maturityAmount: d.maturityAmount ?? null });
+// What to change on a known deposit: an older advice changes nothing, and a renewal keeps the earlier term.
+function newTerm(d, n) {
+  const had = d.principal != null, one = d.booked && n.booked && near(d.booked, n.booked, 5); // a bank may date the advice a day or two apart
+  if (had && !one && d.booked && n.booked && n.booked < d.booked) return { lock: null };
+  const renewed = had && !one && d.booked && n.booked && n.booked > d.booked, keepOld = renewed ? {} : d, t = { onMaturity: n.onMaturity ?? keepOld.onMaturity ?? null, lock: null };
+  for (const k of ['principal', 'rate', 'booked', 'maturity', 'maturityAmount']) t[k] = n[k] ?? keepOld[k] ?? null;
+  if (renewed && (d.closed || d.check)) Object.assign(t, { closed: false, check: null });
+  if (d.withdrawn && !renewed) { t.principal = d.principal; t.maturityAmount = d.maturityAmount ?? null; } // part was taken out, so the first advice overstates it
+  if (renewed) t.past = [...(d.past || []), term(d)];
+  return t;
+}
+const freshId = (kind, base) => S[kind].some(x => x.id === base) ? newId(base) : base;
+// Entries another statement of the same account already holds are left out. They are counted, not just compared:
+// two payments of the same amount on one day stay two.
+function freshEntries(txns, info, skip) {
+  if (!info.last4) return txns;
+  const seen = {};
+  for (const s of S.statements) if (s.id !== skip && s.kind === info.kind && s.last4 === info.last4 && sameCur(s, info)) for (const t of s.txns || []) if (t.d) (seen[t.d + '|' + num(t.a)] ||= []).push(word(t.t));
+  const drop = new Set();
+  for (const exact of [true, false]) txns.forEach((t, i) => {
+    const l = seen[t.d + '|' + num(t.a)]; if (!l?.length || drop.has(i)) return;
+    const k = exact ? l.indexOf(word(t.t)) : 0; if (k < 0) return;
+    l.splice(k, 1); drop.add(i);
+  });
+  return txns.filter((_, i) => !drop.has(i));
+}
+// Typed entries: say what is already there, and let the person decide.
+const given = d => Object.fromEntries(Object.entries(d).filter(([, v]) => v != null && v !== '' && v !== false)); // only what was filled in
+function askSame(box, name, update, separate) {
+  box.replaceChildren(el('div.ask', {}, el('div', {}, el('b', {}, `${name} is already here`), el('p.m', {}, 'Update it with what you typed, or keep both if they really are different.')),
+    el('button.go', { type: 'button', onclick: guard(update) }, 'Update it'), el('button', { type: 'button', onclick: guard(separate) }, 'Keep both')));
+  box.scrollIntoView({ block: 'nearest' });
 }
 
 // ---------- dialogs ----------
@@ -198,7 +290,7 @@ function billForm(b = {}, extra) {
   S.edit = { kind: 'bill', id: b.id };
   const mail = b.emailUrl?.startsWith('https://mail.google.com/') ? el('a', { href: b.emailUrl, target: '_blank', rel: 'noopener' }, 'Open the email') : null;
   const payUrl = b.payUrl?.startsWith('https://') ? el('a', { href: b.payUrl, target: '_blank', rel: 'noopener' }, 'Open the payment page') : null;
-  const err = el('p.late', { role: 'alert' });
+  const err = el('p.late', { role: 'alert' }), box = el('div', {});
   sheet(b.id ? b.biller : 'Add a bill', b.note && el('p', {}, b.note), extra,
     b.minDue != null && el('p.m', {}, `Minimum due: ${money(b.minDue, b.currency)}`),
     (mail || payUrl) && el('p', {}, mail, mail && payUrl ? ' · ' : '', payUrl),
@@ -206,38 +298,47 @@ function billForm(b = {}, extra) {
     el('div.two', {}, field('Amount', 'f-amount', b.amount, amt), curSel(b.currency)),
     el('div.two', {}, field('Due date', 'f-due', b.due, { type: 'date' }), select('Type', 'f-type', b.type, Object.entries(TYPES))),
     el('div.two', {}, field('Family member', 'f-owner', b.owner), field('Property', 'f-prop', b.property)),
-    el('label.ck', {}, el('input', { type: 'checkbox', id: 'f-auto', checked: !!b.autopay }), 'Pays automatically'), err,
+    el('label.ck', {}, el('input', { type: 'checkbox', id: 'f-auto', checked: !!b.autopay }), 'Pays automatically'), err, box,
     actions(async () => {
       if (!val('f-biller')) { err.textContent = 'Add who the bill is to.'; return; }
       const amount = num(val('f-amount')), due = val('f-due') || null;
       const d = { biller: val('f-biller'), amount, currency: val('f-cur'), due, type: val('f-type'), owner: val('f-owner'), property: val('f-prop'), autopay: $('#f-auto').checked, status: b.status || 'open' };
       if (due !== (b.due || null)) d.dueEstimated = false;
       if (amount != null && b.lock) d.lock = null;
-      await save('bills/' + (b.id || newId('bill')), d); shut(); toast('Bill saved');
+      const put = async (id, data) => { await save('bills/' + id, data); shut(); toast('Bill saved'); }, same = !b.id && findBill(d);
+      if (same) return askSame(box, `${same.biller}${same.due ? ', due ' + show(same.due) : ''}`, () => put(same.id, { ...given(d), status: same.status, lock: d.amount != null ? null : same.lock ?? null }), () => put(newId('bill'), d));
+      await put(b.id || newId('bill'), d);
     }, b.id && 'bills/' + b.id));
 }
 function fdForm(d = {}) {
-  S.edit = { kind: 'fd', id: d.id };
+  S.edit = { kind: 'fd', id: d.id }; const box = el('div', {});
   const mail = d.emailUrl?.startsWith('https://mail.google.com/') ? el('p', {}, el('a', { href: d.emailUrl, target: '_blank', rel: 'noopener' }, 'Open the email')) : null;
   sheet(d.id ? `${d.bank} deposit ${d.last4 || ''}` : 'Add a fixed deposit', mail,
     el('div.two', {}, field('Bank', 'f-bank', d.bank), field('Last 4 digits', 'f-l4', d.last4, { maxlength: 4, inputmode: 'numeric' })),
     el('div.two', {}, field('Deposit amount', 'f-amount', d.principal, amt), curSel(d.currency)),
     el('div.two', {}, field('Interest rate %', 'f-rate', d.rate, amt), field('Amount at maturity', 'f-mat', d.maturityAmount, amt)),
     el('div.two', {}, field('Opened', 'f-start', d.booked, { type: 'date' }), field('Matures', 'f-due', d.maturity, { type: 'date' })),
-    field('Family member', 'f-owner', d.owner),
+    field('Family member', 'f-owner', d.owner), box,
+    d.past?.length > 0 && el('p.m', {}, 'Earlier terms: ' + d.past.map(t => `${money(t.principal, d.currency)} from ${full(t.booked)} to ${full(t.maturity)}`).join('; ')),
     actions(async () => {
-      const p = num(val('f-amount'));
-      await save('deposits/' + (d.id || newId('fd')), { bank: val('f-bank') || 'Bank', last4: val('f-l4'), principal: p, currency: val('f-cur'), rate: num(val('f-rate')), maturityAmount: num(val('f-mat')), booked: val('f-start') || null, maturity: val('f-due') || null, owner: val('f-owner'), ...(p != null && d.lock ? { lock: null } : {}) });
-      shut(); toast('Deposit saved');
+      const p = num(val('f-amount')), n = { bank: val('f-bank') || 'Bank', last4: val('f-l4'), principal: p, currency: val('f-cur'), rate: num(val('f-rate')), maturityAmount: num(val('f-mat')), booked: val('f-start') || null, maturity: val('f-due') || null, owner: val('f-owner') };
+      const put = async (id, data) => { await save('deposits/' + id, data); shut(); toast('Deposit saved'); }, same = !d.id && findDeposit(n);
+      if (same) return askSame(box, `${same.bank} deposit ${same.last4 || ''}`.trim(), () => put(same.id, { ...given({ bank: n.bank, last4: n.last4, owner: n.owner }), ...newTerm(same, n) }), () => put(newId('fd'), n));
+      await put(d.id || newId('fd'), { ...n, check: null, ...(p != null && p !== d.principal && d.lock ? { lock: null } : {}) });
     }, d.id && 'deposits/' + d.id));
 }
 function acctForm(a = {}) {
-  S.edit = { kind: 'acct', id: a.id };
+  S.edit = { kind: 'acct', id: a.id }; const box = el('div', {});
   sheet(a.id ? `${a.bank} ${a.last4 || ''}` : 'Add a bank account',
     el('div.two', {}, field('Bank', 'f-bank', a.bank), field('Last 4 digits', 'f-l4', a.last4, { maxlength: 4, inputmode: 'numeric' })),
     el('div.two', {}, field('Balance', 'f-amount', a.balance, amt), curSel(a.currency)),
     el('div.two', {}, field('Balance on', 'f-due', a.asOf || today(), { type: 'date' }), field('Family member', 'f-owner', a.owner)),
-    actions(async () => { await save('accounts/' + (a.id || newId('acct')), { bank: val('f-bank') || 'Bank', last4: val('f-l4'), balance: num(val('f-amount')), currency: val('f-cur'), asOf: val('f-due') || null, owner: val('f-owner') }); shut(); toast('Account saved'); }, a.id && 'accounts/' + a.id));
+    box, actions(async () => {
+      const n = { bank: val('f-bank') || 'Bank', last4: val('f-l4'), balance: num(val('f-amount')), currency: val('f-cur'), asOf: val('f-due') || null, owner: val('f-owner') };
+      const put = async (id, data) => { await save('accounts/' + id, data); shut(); toast('Account saved'); }, same = !a.id && findAccount(n);
+      if (same) return askSame(box, `${same.bank} ${same.last4}`, () => put(same.id, given(n)), () => put(newId('acct'), n));
+      await put(a.id || newId('acct'), n);
+    }, a.id && 'accounts/' + a.id));
 }
 function addMenu() {
   sheet('Add', el('p', {}, 'Upload a statement, deposit advice or bill and the details are filled in for you.'),
@@ -249,7 +350,7 @@ function addMenu() {
 function docView(d) {
   let sure = false;
   const del = el('button.t', { onclick: guard(async () => { if (!sure) { sure = true; del.textContent = 'Tap again to delete'; return; } await Store.remove('statements/' + d.id); shut(); }) }, 'Delete');
-  sheet(d.title || d.file, el('p.m', {}, d.file), d.partial && el('p.late', {}, 'Some pages could not be read, so entries may be missing.'),
+  sheet(d.title || d.file, el('p.m', {}, d.file), d.skipped > 0 && el('p.m', {}, `${d.skipped} more ${d.skipped === 1 ? 'entry is' : 'entries are'} in another statement, so not repeated here.`), d.partial && el('p.late', {}, 'Some pages could not be read, so entries may be missing.'),
     (d.txns || []).length ? el('div.scroll', {}, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Date'), el('th', {}, 'Details'), el('th', {}, 'Amount'))),
       el('tbody', {}, d.txns.slice(0, 300).map(t => el('tr', {}, el('td', { style: 'white-space:nowrap' }, show(t.d) || t.d), el('td', {}, t.t), el('td', {}, money(num(t.a) || 0, d.currency))))))) : el('p', {}, 'No entries in this document.'),
     d.txns?.length > 300 && el('p.m', {}, `Showing the first 300 of ${d.txns.length}.`),
@@ -357,7 +458,9 @@ const why = e => ({ rate_limited: 'Too many documents just now. Try again in a f
 const QUEUED = 'Opened. The details will be filled in at the next daily check.';
 async function queue(doc, file, target) {
   if (doc.images) throw { code: 'no_key_photo' };
-  await save('inbox/' + newId('doc'), { file: mask(file), text: mask(doc.text).slice(0, 400000), target: target || null, added: today() });
+  const text = mask(doc.text).slice(0, 400000), hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  const id = 'doc-' + [...hash.slice(0, 10)].map(b => b.toString(16).padStart(2, '0')).join(''); // the same document always gets the same place
+  await save('inbox/' + id, { file: mask(file), text, target: target || null, added: today(), done: false });
 }
 
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
@@ -365,27 +468,35 @@ async function store(info, file, txns, partial) {
   const owner = info.owner ? info.owner.replace(/\s+/g, ' ').trim().replace(/\b(mr|mrs|ms)\.?\s+/i, '').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : '';
   const family = ow => [...S.bills, ...S.deposits].map(x => x.owner).find(o => o && ow && o.toLowerCase() === ow.toLowerCase()) || ow;
   const earlier = info.kind === 'card' && info.last4 ? S.bills.find(b => b.type === 'card' && b.last4 === info.last4) : null;
-  const who = earlier?.owner || family(owner), done = [];
+  const who = earlier?.owner || family(owner), done = [], again = same => same ? ' (already here, so it was updated)' : '';
   if ((info.kind === 'card' || info.kind === 'bill') && (info.total != null || info.due)) {
-    const same = S.bills.find(b => info.last4 && b.last4 === info.last4 && b.type === 'card' && info.kind === 'card' && (!b.due || !info.due || Math.abs(asDate(b.due) - asDate(info.due)) < 15 * 864e5))
-      || S.bills.find(b => info.due && b.due === info.due && b.amount === info.total && b.currency === info.currency);
+    const type = info.kind === 'card' ? 'card' : info.property || info.currency === 'AED' ? 'property' : 'home';
+    const same = findBill({ type, biller: info.name, last4: info.last4, property: info.property, currency: info.currency, amount: info.total, due: info.due });
     const paidOff = info.total != null && info.total <= 0;
-    const d = { amount: info.total, minDue: info.min, due: info.due || same?.due || null, dueEstimated: !info.due && !!same?.dueEstimated, currency: info.currency, lock: null };
-    await save('bills/' + (same?.id || slug(`${info.name} ${info.last4} ${info.due || info.to || today()}`)), same ? { ...d, ...(paidOff ? { status: 'paid' } : {}) }
-      : { ...d, biller: earlier?.biller || (info.kind === 'card' ? `${info.name} ${info.last4}`.trim() : info.name || 'Bill'), group: earlier?.group, type: info.kind === 'card' ? 'card' : info.property || info.currency === 'AED' ? 'property' : 'home', owner: who, property: info.property, last4: info.last4, status: paidOff ? 'paid' : 'open', autopay: false });
-    done.push(`Bill of ${info.total != null ? money(info.total, info.currency) : 'unknown amount'}${info.due ? ', due ' + show(info.due) : ''}`);
+    const d = { amount: info.total ?? same?.amount ?? null, minDue: info.min ?? same?.minDue ?? null, due: info.due || same?.due || null, dueEstimated: !info.due && !!same?.dueEstimated, currency: info.currency, lock: null };
+    await save('bills/' + (same?.id || freshId('bills', slug(`${info.name} ${info.last4} ${info.due || info.to || today()}`))), same ? { ...d, ...(paidOff ? { status: 'paid' } : {}) }
+      : { ...d, biller: earlier?.biller || (info.kind === 'card' ? `${info.name} ${info.last4}`.trim() : info.name || 'Bill'), group: earlier?.group, type, owner: who, property: info.property, last4: info.last4, status: paidOff ? 'paid' : 'open', autopay: false });
+    done.push(`Bill of ${info.total != null ? money(info.total, info.currency) : 'unknown amount'}${info.due ? ', due ' + show(info.due) : ''}${again(same)}`);
   }
   if (info.kind === 'bank' && info.balance != null) {
-    const same = S.accounts.find(a => a.last4 && a.last4 === info.last4), newer = !same?.asOf || !info.to || info.to >= same.asOf;
-    if (newer) await save('accounts/' + (same?.id || slug(`${info.name} ${info.last4}`)), { bank: same?.bank || info.name || 'Bank', last4: info.last4, owner: same?.owner || who, currency: info.currency, balance: info.balance, asOf: info.to });
-    done.push(newer ? `Balance of ${money(info.balance, info.currency)}` : 'Older statement, so the balance was left as it is');
+    const same = findAccount({ bank: info.name, last4: info.last4, currency: info.currency }), newer = !same?.asOf || !info.to || info.to >= same.asOf;
+    if (newer) await save('accounts/' + (same?.id || slug(`${info.name} ${info.last4} ${info.currency}`)), { bank: same?.bank || info.name || 'Bank', last4: info.last4, owner: same?.owner || who, currency: info.currency, balance: info.balance, asOf: info.to });
+    done.push(newer ? `Balance of ${money(info.balance, info.currency)}${again(same)}` : 'Older statement, so the balance was left as it is');
   }
   for (const f of info.deposits) if (f.principal != null) {
-    const same = S.deposits.find(d => f.last4 && d.last4 === f.last4);
-    await save('deposits/' + (same?.id || slug(`fd ${info.name} ${f.last4 || f.start || ''} ${f.principal}`)), { bank: same?.bank || info.name || 'Bank', last4: f.last4 || same?.last4 || '', owner: same?.owner || who, currency: info.currency, principal: f.principal, rate: f.rate, maturity: f.maturity, maturityAmount: f.maturityAmount, onMaturity: f.onMaturity || null, booked: f.start || same?.booked || null, lock: null });
-    done.push(`Deposit of ${money(f.principal, info.currency)}${f.maturity ? ', matures ' + show(f.maturity) : ''}`);
+    const n = { ...f, booked: f.start, bank: info.name, currency: info.currency, owner: who }, same = findDeposit(n);
+    const t = newTerm(same || {}, n), old = same && t.principal === undefined;
+    await save('deposits/' + (same?.id || freshId('deposits', slug(`fd ${info.name} ${f.last4 || f.start || ''} ${f.principal}`))), same ? t : { ...t, bank: info.name || 'Bank', last4: f.last4 || '', owner: who, currency: info.currency });
+    done.push(old ? `Older advice for deposit ${f.last4}, so nothing was changed` : `Deposit of ${money(f.principal, info.currency)}${f.maturity ? ', matures ' + show(f.maturity) : ''}${t.past ? ' (renewed, so the same entry was updated)' : again(same)}`);
   }
-  if (done.length) await save('statements/' + slug(`${info.name} ${info.last4} ${info.to || info.due || ''} ${file}`).slice(0, 90), { title: `${info.name} ${info.last4}`.trim() || file, file: mask(file), owner: who, kind: info.kind, currency: info.currency, from: info.from, to: info.to, added: today(), txns, partial });
+  if (done.length) {
+    const point = info.to || info.due || info.deposits[0]?.start || '';
+    const same = S.statements.find(s => s.kind === info.kind && sameCur(s, info) && (info.last4 && s.last4 === info.last4 && point ? s.point === point && (s.from || '') === (info.from || '') : s.file === mask(file) && (s.point || '') === point));
+    const id = same?.id || freshId('statements', slug(`${info.name} ${info.last4} ${point} ${file}`).slice(0, 90)), fresh = freshEntries(txns, info, id), skipped = txns.length - fresh.length;
+    // a second reading that found nothing never wipes entries read before
+    await save('statements/' + id, { title: `${info.name} ${info.last4}`.trim() || file, file: mask(file), last4: info.last4, point, owner: who, kind: info.kind, currency: info.currency, from: info.from, to: info.to, added: same?.added || today(), ...(same?.txns?.length && !txns.length ? {} : { txns: fresh, partial, skipped }) });
+    done.skipped = skipped; done.entries = fresh.length;
+  }
   return done;
 }
 
@@ -414,7 +525,7 @@ async function readFiles(files) {
       if (typed) await keep(groupOf(info), typed);
       const { txns, partial } = await entries(doc, info, m => st.textContent = m);
       const done = await store(info, file.name, txns, partial);
-      st.textContent = done.length ? done.join('. ') + (txns.length ? `. Entries saved: ${txns.length}.` : '.') + (partial ? ' Some pages could not be read.' : '') : 'No bill, balance or deposit was found in this file, so nothing was saved.';
+      st.textContent = done.length ? done.join('. ') + (txns.length ? `. Entries saved: ${done.entries}.` + (done.skipped ? ` Already here from another statement: ${done.skipped}.` : '') : '.') + (partial ? ' Some pages could not be read.' : '') : 'No bill, balance or deposit was found in this file, so nothing was saved.';
     } catch (e) { console.error(e?.code || e?.name || 'read failed'); st.textContent = why(e); st.className = 'late'; }
   }
   close.disabled = false; close.textContent = 'Done';
@@ -489,14 +600,20 @@ async function openLocked(x, pw) {
     await save(path, { group, lock: { ...x.lock, queued: true } });
     x.lock = null; Store.dropFile(old); return 'wait';
   }
+  let twin; // the same bill or deposit may have been added another way since: fill that one in and drop this empty copy
   if (x.biller) {
     if (info.total == null) throw new Error('no amount');
-    await save(path, { group, amount: info.total, minDue: info.min, currency: info.currency, due: info.due || x.due || null, dueEstimated: !info.due && !!x.dueEstimated, lock: null, ...(info.total <= 0 ? { status: 'paid' } : {}) });
+    const due = info.due || x.due || null;
+    twin = x.amount == null && info.due ? findBill({ ...x, amount: info.total, due }, x.id) : null;
+    await save(twin ? 'bills/' + twin.id : path, { group, amount: info.total, minDue: info.min, currency: info.currency, due, dueEstimated: !info.due && !!x.dueEstimated, lock: null, ...(info.total <= 0 ? { status: 'paid' } : {}), ...(twin && !twin.emailUrl ? { emailUrl: x.emailUrl || null } : {}) });
   } else {
     const f = info.deposits.find(d => d.last4 === x.last4 && d.principal != null) || (info.deposits.length === 1 ? info.deposits[0] : null);
     if (f?.principal == null) throw new Error('no amount');
-    await save(path, { group, principal: f.principal, rate: f.rate, maturity: f.maturity, maturityAmount: f.maturityAmount, onMaturity: f.onMaturity || null, booked: f.start || x.booked || null, currency: info.currency, lock: null });
+    const n = { ...f, last4: x.last4 || f.last4, booked: f.start, bank: x.bank, currency: info.currency, owner: x.owner };
+    twin = x.principal == null ? findDeposit(n, x.id) : null;
+    await save(twin ? 'deposits/' + twin.id : path, { group, currency: info.currency, ...newTerm(twin || (x.principal == null ? { ...x, booked: null, maturity: null } : x), n), ...(twin && !twin.emailUrl ? { emailUrl: x.emailUrl || null } : {}) });
   }
+  if (twin) await Store.remove(path);
   x.lock = null; Store.dropFile(old); return 'ok';
 }
 // New statements open by themselves with the saved passwords. Each is tried once until a password is added or changed.
@@ -595,7 +712,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '6';
+const VERSION = '7';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();
