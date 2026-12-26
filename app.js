@@ -481,5 +481,21 @@ async function start() {
     $('#main').replaceChildren(el('h1', {}, 'Your data did not load'), el('p', {}, 'Check your connection, then try again.'), el('button.go', { onclick: () => location.reload() }, 'Try again'));
   }
 }
+
+// Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
+// To release a change, raise the number here, in index.html and in version.txt.
+const VERSION = '5';
+async function checkVersion() {
+  try {
+    const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();
+    if (!/^\d+$/.test(now) || now === VERSION || sessionStorage.getItem('fm-updated') === now) return;
+    if (dlg.open || [...document.querySelectorAll('main input')].some(i => i.value)) return; // never lose what someone is typing
+    sessionStorage.setItem('fm-updated', now);
+    await fetch(location.pathname, { cache: 'reload' });
+    location.reload();
+  } catch { /* offline: carry on with this copy */ }
+}
+checkVersion();
+addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 start();
 }

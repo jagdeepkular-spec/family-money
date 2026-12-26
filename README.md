@@ -16,6 +16,10 @@ This repository holds no family data, passwords or secret keys. The Supabase add
 
 Files are opened in the browser, and passwords never leave it. Long card and account numbers are masked, then the text goes to `family-money-read`, which asks Claude for the details. The uploaded file is not stored. Statements that arrive by email stay in a private Supabase folder, still password protected, until they are unlocked.
 
+## Releasing a change
+
+Raise the version number in `version.txt`, in `VERSION` in `app.js`, and in the `?v=` links in `index.html`. Open pages then refresh themselves.
+
 ## Files
 
 | File | What it is |
