@@ -55,3 +55,16 @@ create policy "family money members read" on storage.objects for select to authe
   using (bucket_id = 'family-money' and (select public.family_money_is_member()));
 create policy "family money members delete" on storage.objects for delete to authenticated
   using (bucket_id = 'family-money' and (select public.family_money_is_member()));
+
+-- Saved statement passwords. The browser encrypts them first, so this table only ever holds scrambled text.
+create table public.family_money_vault (
+  user_id uuid primary key default auth.uid() references auth.users(id) on delete cascade,
+  data jsonb not null check (jsonb_typeof(data) = 'object' and length(data::text) < 100000),
+  updated_at timestamptz not null default now()
+);
+alter table public.family_money_vault enable row level security;
+revoke all on public.family_money_vault from anon, authenticated;
+grant select, insert, update on public.family_money_vault to authenticated;
+create policy "own row only" on public.family_money_vault for all to authenticated
+  using (user_id = (select auth.uid()) and (select public.family_money_is_member()))
+  with check (user_id = (select auth.uid()) and (select public.family_money_is_member()));

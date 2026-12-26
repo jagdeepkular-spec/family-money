@@ -24,6 +24,7 @@ const isDate = s => /^\d{4}-\d\d-\d\d$/.test(s || '');
 const asDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const days = s => Math.round((asDate(s) - asDate(today())) / 864e5);
 const show = s => isDate(s) ? asDate(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: Math.abs(days(s)) < 200 ? undefined : 'numeric' }) : '';
+const full = s => isDate(s) ? asDate(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not known';
 const when = s => { const n = days(s); return n < -1 ? `${-n} days late` : n === -1 ? '1 day late' : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; };
 const num = v => { if (v == null || v === '') return null; const n = typeof v === 'number' ? v : parseFloat(String(v).replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : null; };
 const money = (n, c) => {
@@ -78,7 +79,7 @@ const views = {
         : el('section.hero', {}, el('div.big', {}, 'Nothing due'), el('p', {}, 'New bills appear here when they reach your email or you add them.')),
       month.length > 0 && el('div.sums', {}, sums('Due in the next 30 days', totals(month, b => b.amount))),
       unknown > 0 && el('p.m', {}, `${unknown} more ${unknown === 1 ? 'bill is' : 'bills are'} due with no amount yet, so the real total is higher.`),
-      unlockAsk(),
+      unlockAsk() || (!vault.names().length && passwordsAsk()),
       ...section('Coming up', [...od, ...up].filter(b => b !== next).slice(0, 6)),
       ...section('Needs a look', nodate),
       el('h2', {}, 'Savings'),
@@ -102,15 +103,11 @@ const views = {
   },
   savings() {
     const f = x => S.who === 'all' || x.owner === S.who;
-    const fd = S.deposits.filter(f).sort((a, b) => (a.maturity || '9' + (b.booked || '')).localeCompare(b.maturity || '9' + (a.booked || '')));
+    const fd = S.deposits.filter(f).sort((a, b) => (a.maturity || '9' + (b.booked || '')).localeCompare(b.maturity || '9' + (a.booked || ''))), old = fd.filter(matured), now = fd.filter(d => !matured(d));
     return [el('h1', {}, 'Savings'), savingsSums(f), whoChips([...S.deposits, ...S.accounts]), unlockAsk(),
       el('h2', {}, 'Fixed deposits'),
-      fd.length ? fd.map(d => el('div.row', {},
-        el('button.n', { onclick: () => fdForm(d) }, `${d.bank} deposit ${d.last4 || ''}`, el('span', {}, [d.owner, d.rate != null && d.rate + '%', d.booked && 'opened ' + show(d.booked)].filter(Boolean).join(' · '))),
-        el('div.a', {}, d.principal != null ? money(d.principal, d.currency) : 'Amount needed',
-          el('span' + (d.maturity && days(d.maturity) < 0 ? '.late' : ''), {}, d.maturity ? (days(d.maturity) < 0 ? 'Matured ' : 'Matures ') + show(d.maturity) : 'No maturity date')),
-        d.lock?.queued ? el('span.m', {}, 'Being read') : d.lock ? el('button', { onclick: () => unlockForm(d.lock.group) }, 'Unlock') : el('button', { onclick: () => fdForm(d) }, 'Edit')))
-        : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
+      now.length ? now.map(fdRow) : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
+      old.length > 0 && [el('h2', {}, 'Past their maturity date'), el('p.m', {}, 'These are not in the totals above, because the papers here are for the earlier term. If the bank renewed one, upload its new advice. If it was paid out, delete it.'), ...old.map(fdRow)],
       el('h2', {}, 'Bank accounts'),
       S.accounts.filter(f).length ? S.accounts.filter(f).map(a => el('div.row', {},
         el('button.n', { onclick: () => acctForm(a) }, `${a.bank} ${a.last4 || ''}`, el('span', {}, a.owner || a.kind || 'Account')),
@@ -126,7 +123,8 @@ const views = {
     drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); readFiles([...e.dataTransfer.files]); };
     const list = [...S.statements].sort((a, b) => (b.added || '').localeCompare(a.added || ''));
     return [el('h1', {}, 'Documents'), drop,
-      el('p.m', {}, 'Claude reads the text of each file to pick out the details. Long account and card numbers are hidden first. The app keeps those details, not your upload or its password.'),
+      el('p.m', {}, 'Claude reads the text of each file to pick out the details. Long account and card numbers are hidden first. The app keeps those details, not your upload.'),
+      passwordsAsk() || el('p', {}, el('button.t', { style: 'padding-left:0', onclick: passwordsForm }, 'Statement passwords')),
       S.inbox.length > 0 && el('h2', {}, 'Waiting to be read'),
       ...S.inbox.map(d => el('div.row', {}, el('div', {}, el('b', {}, d.file), el('div.m', {}, 'Read at the next daily check')), el('span'), el('button', { onclick: guard(() => Store.remove('inbox/' + d.id)) }, 'Remove'))),
       list.length > 0 && el('h2', {}, 'Read so far'),
@@ -135,8 +133,17 @@ const views = {
   }
 };
 function savingsSums(f = () => true) {
-  const a = sums('Fixed deposits', totals(S.deposits.filter(f), d => d.principal)), b = sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance));
-  return a.length + b.length ? el('div.sums', {}, a, b) : null;
+  const fd = S.deposits.filter(d => f(d) && !matured(d));
+  const all = [...sums('In fixed deposits', totals(fd, d => d.principal)), ...sums('At maturity', totals(fd, d => d.maturityAmount)), ...sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance))];
+  return all.length ? el('div.sums', {}, all) : null;
+}
+const matured = d => isDate(d.maturity) && days(d.maturity) < 0;
+function fdRow(d) {
+  const fact = (label, v, cls = '') => el('div', {}, el('dt', {}, label), el('dd' + cls, {}, v)), amount = n => n != null ? money(n, d.currency) : 'Not known';
+  return el('div.fd', {},
+    el('button.n', { onclick: () => fdForm(d) }, `${d.bank} deposit ${d.last4 || ''}`, el('span', {}, [d.owner, d.rate != null && d.rate + '% a year', d.onMaturity].filter(Boolean).join(' · '))),
+    d.lock?.queued ? el('span.m', {}, 'Being read') : d.lock ? el('button', { onclick: () => unlockForm(d.lock.group) }, 'Unlock') : el('button', { onclick: () => fdForm(d) }, 'Edit'),
+    el('dl', {}, fact('Deposited', amount(d.principal)), fact('Started', full(d.booked)), fact(matured(d) ? 'Matured' : 'Matures', full(d.maturity), matured(d) ? '.late' : ''), fact('Maturity amount', amount(d.maturityAmount))));
 }
 function chips(key, opts) { return el('div.chips', { role: 'group' }, opts.map(([v, t]) => el('button', { 'aria-pressed': String(S[key] === v), onclick: () => { S[key] = v; render(); } }, t))); }
 function whoChips(list) {
@@ -156,6 +163,7 @@ function render() {
 function go(tab) { S.tab = views[tab] ? tab : 'home'; render(); scrollTo(0, 0); }
 
 // ---------- saving ----------
+const vault = Store.vault;
 const save = Store.save; // changes only the given fields when the record exists
 const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast('That did not save. Check your connection and try again.'); } };
 const pay = guard(async (b, yes) => {
@@ -291,8 +299,36 @@ async function readAny(file, password) {
   return { text: await file.text() };
 }
 const mask = t => t.replace(/\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{9,}\b/g, m => 'XXXX' + m.replace(/\D/g, '').slice(-4));
+// HDFC deposit advices and HDFC and HSBC card statements always look the same, so they are read here at once.
+function known(t) {
+  const n = s => num((s || '').replace(/,/g, '')), MON = 'JanFebMarAprMayJunJulAugSepOctNovDec';
+  const day = s => { const m = /(\d{1,2}) ([A-Za-z]{3})[a-z]*,? (\d{4})/.exec(s || ''), i = m ? MON.toLowerCase().indexOf(m[2].toLowerCase()) : -1; return i < 0 ? null : `${m[3]}-${pad(i / 3 + 1)}-${pad(m[1])}`; };
+  const none = { kind: 'other', name: '', owner: '', last4: '', currency: 'INR', from: null, to: null, total: null, min: null, due: null, balance: null, property: '', deposits: [] };
+  let m;
+  if (/DEPOSIT CONFIRMATION\/ ?RENEWAL ADVICE/.test(t) && /hdfc/i.test(t)) {
+    const rows = [...t.matchAll(/([\d,]+\.\d\d)\s+(\d\d \w{3} \d{4})\s+[^\n]+?\s+([\d.]+)\s+(\d\d \w{3} \d{4})\s+([\d,]+\.\d\d)/g)];
+    const last4 = /XXXX(\d{4})/.exec(t)?.[1];
+    if (rows.length !== 1 || !last4) return null;
+    m = rows[0];
+    return { ...none, kind: 'deposit', name: 'HDFC', last4, owner: /\b(?:MRS?|MS)\.? ([A-Z ]+?)(?: [SDWC]\/O [^\n]*)?\n/.exec(t)?.[1] || '',
+      deposits: [{ last4, principal: n(m[1]), rate: num(m[3]), start: day(m[2]), maturity: day(m[4]), maturityAmount: n(m[5]), onMaturity: /RENEW PRINCIPAL AND INTEREST/.test(t) ? 'Renews with interest' : /RENEW PRINCIPAL/.test(t) ? 'Renews without interest' : null }] };
+  }
+  if ((m = /TOTAL AMOUNT DUE\s+[^\d\n-]*(-?)\s*([\d,]+\.\d\d)\s+MINIMUM DUE\s+[^\d\n]*([\d,]+\.\d\d)\s+DUE DATE\s+(\d\d \w{3},? \d{4})/.exec(t)) && /HDFC Bank Credit Cards/.test(t)) {
+    const last4 = /\b\d{6,8}X{4,6}(\d{4})\b/.exec(t)?.[1], span = /(\d\d \w{3}, \d{4}) - (\d\d \w{3}, \d{4})/.exec(t);
+    if (!last4) return null;
+    return { ...none, kind: 'card', name: 'HDFC ' + (/^(.{2,30}) Credit Card Statement$/m.exec(t)?.[1] || 'card'), owner: /GSTIN: \w+\n([A-Z ]+)\n/.exec(t)?.[1] || '', last4, total: n(m[2]) * (m[1] ? -1 : 1), min: n(m[3]), due: day(m[4]), from: day(span?.[1]), to: day(span?.[2]) };
+  }
+  if (/www\.hsbc\.co\.in/.test(t) && (m = /(\d\d [A-Z]{3} \d{4})\s+([\d,]+\.\d\d)\s+(\d\d [A-Z]{3} \d{4}) To (\d\d [A-Z]{3} \d{4})\s+([\d,]+\.\d\d)/.exec(t))) {
+    const last4 = /\d\dxx xxxx xxxx (\d{4})/.exec(t)?.[1], net = /NET OUTSTANDING BALANCE\s+([\d,]+\.\d\d)(?!-)/.exec(t)?.[1];
+    if (!last4 || n(net) !== n(m[5])) return null; // the two totals must agree
+    return { ...none, kind: 'card', name: 'HSBC card', owner: /\b(?:MRS?|MS)\.? ([A-Z ]+)\n/.exec(t)?.[1] || '', last4, total: n(m[5]), min: n(m[2]), due: day(m[1]), from: day(m[3]), to: day(m[4]) };
+  }
+  return null;
+}
 async function understand(doc) {
-  const t = mask(doc.text), body = t.length > 60000 ? t.slice(0, 45000) + '\n[...]\n' + t.slice(-15000) : t;
+  const t = mask(doc.text), sure = known(t);
+  if (sure) return sure;
+  const body = t.length > 60000 ? t.slice(0, 45000) + '\n[...]\n' + t.slice(-15000) : t;
   const r = await Store.read('details', doc.images ? '' : body, doc.images);
   const dt = v => isDate(v) ? v : null, s = (v, n = 80) => typeof v === 'string' ? v.slice(0, n) : '';
   return { kind: ['card', 'bank', 'deposit', 'bill'].includes(r.kind) ? r.kind : 'other', name: s(r.name), owner: s(r.owner), last4: s(r.last4).replace(/\W/g, '').slice(-4), currency: CUR.includes(r.currency) ? r.currency : 'INR',
@@ -310,7 +346,7 @@ async function entries(doc, info, say) {
     try {
       const r = await Store.read('entries', p, doc.images);
       for (const x of r.entries || []) if (num(x.amount) != null) out.push({ d: isDate(x.date) ? x.date : '', t: String(x.text ?? '').slice(0, 90), a: num(x.amount) });
-    } catch (e) { partial = true; if (e?.code !== 'unreadable') break; }
+    } catch (e) { if (e?.code === 'no_key') break; partial = true; if (e?.code !== 'unreadable') break; }
   }
   if (out.length > 1500) { out.length = 1500; partial = true; }
   return { txns: out, partial };
@@ -327,15 +363,16 @@ async function queue(doc, file, target) {
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
 async function store(info, file, txns, partial) {
   const owner = info.owner ? info.owner.replace(/\s+/g, ' ').trim().replace(/\b(mr|mrs|ms)\.?\s+/i, '').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : '';
-  const known = ow => [...S.bills, ...S.deposits].map(x => x.owner).find(o => o && ow && o.toLowerCase() === ow.toLowerCase()) || ow;
-  const who = known(owner), done = [];
+  const family = ow => [...S.bills, ...S.deposits].map(x => x.owner).find(o => o && ow && o.toLowerCase() === ow.toLowerCase()) || ow;
+  const earlier = info.kind === 'card' && info.last4 ? S.bills.find(b => b.type === 'card' && b.last4 === info.last4) : null;
+  const who = earlier?.owner || family(owner), done = [];
   if ((info.kind === 'card' || info.kind === 'bill') && (info.total != null || info.due)) {
     const same = S.bills.find(b => info.last4 && b.last4 === info.last4 && b.type === 'card' && info.kind === 'card' && (!b.due || !info.due || Math.abs(asDate(b.due) - asDate(info.due)) < 15 * 864e5))
       || S.bills.find(b => info.due && b.due === info.due && b.amount === info.total && b.currency === info.currency);
     const paidOff = info.total != null && info.total <= 0;
     const d = { amount: info.total, minDue: info.min, due: info.due || same?.due || null, dueEstimated: !info.due && !!same?.dueEstimated, currency: info.currency, lock: null };
     await save('bills/' + (same?.id || slug(`${info.name} ${info.last4} ${info.due || info.to || today()}`)), same ? { ...d, ...(paidOff ? { status: 'paid' } : {}) }
-      : { ...d, biller: info.kind === 'card' ? `${info.name} ${info.last4}`.trim() : info.name || 'Bill', type: info.kind === 'card' ? 'card' : info.property || info.currency === 'AED' ? 'property' : 'home', owner: who, property: info.property, last4: info.last4, status: paidOff ? 'paid' : 'open', autopay: false });
+      : { ...d, biller: earlier?.biller || (info.kind === 'card' ? `${info.name} ${info.last4}`.trim() : info.name || 'Bill'), group: earlier?.group, type: info.kind === 'card' ? 'card' : info.property || info.currency === 'AED' ? 'property' : 'home', owner: who, property: info.property, last4: info.last4, status: paidOff ? 'paid' : 'open', autopay: false });
     done.push(`Bill of ${info.total != null ? money(info.total, info.currency) : 'unknown amount'}${info.due ? ', due ' + show(info.due) : ''}`);
   }
   if (info.kind === 'bank' && info.balance != null) {
@@ -345,7 +382,7 @@ async function store(info, file, txns, partial) {
   }
   for (const f of info.deposits) if (f.principal != null) {
     const same = S.deposits.find(d => f.last4 && d.last4 === f.last4);
-    await save('deposits/' + (same?.id || slug(`fd ${info.name} ${f.last4 || f.start || ''} ${f.principal}`)), { bank: same?.bank || info.name || 'Bank', last4: f.last4 || same?.last4 || '', owner: same?.owner || who, currency: info.currency, principal: f.principal, rate: f.rate, maturity: f.maturity, maturityAmount: f.maturityAmount, booked: f.start || same?.booked || null, lock: null });
+    await save('deposits/' + (same?.id || slug(`fd ${info.name} ${f.last4 || f.start || ''} ${f.principal}`)), { bank: same?.bank || info.name || 'Bank', last4: f.last4 || same?.last4 || '', owner: same?.owner || who, currency: info.currency, principal: f.principal, rate: f.rate, maturity: f.maturity, maturityAmount: f.maturityAmount, onMaturity: f.onMaturity || null, booked: f.start || same?.booked || null, lock: null });
     done.push(`Deposit of ${money(f.principal, info.currency)}${f.maturity ? ', matures ' + show(f.maturity) : ''}`);
   }
   if (done.length) await save('statements/' + slug(`${info.name} ${info.last4} ${info.to || info.due || ''} ${file}`).slice(0, 90), { title: `${info.name} ${info.last4}`.trim() || file, file: mask(file), owner: who, kind: info.kind, currency: info.currency, from: info.from, to: info.to, added: today(), txns, partial });
@@ -358,22 +395,23 @@ async function readFiles(files) {
   if (!files.length) return;
   const list = el('div', {}), close = el('button.go', { disabled: true, onclick: shut }, 'Reading…');
   sheet(files.length > 1 ? `Reading ${files.length} files` : 'Reading your file', list, el('div.act', {}, close));
-  const used = []; // passwords typed in this batch, kept only in memory
+  const used = vault.all(); // saved passwords first, then any typed for this batch
   for (const file of files) {
     const st = el('p.m', {}, 'Opening'), line = el('div', { style: 'padding:10px 0;border-bottom:1px solid var(--line)' }, el('b', { style: 'overflow-wrap:anywhere' }, file.name), st); list.append(line);
     try {
-      let doc = null, skipped = false;
+      let doc = null, skipped = false, typed = null;
       for (const pw of [undefined, ...used]) { try { doc = await readAny(file, pw); break; } catch (e) { if (!(e instanceof Locked)) throw e; } }
       while (!doc && !skipped) {
         st.textContent = 'This file has a password.';
         const pw = await askPw(line);
         if (pw == null) { skipped = true; break; }
-        try { doc = await readAny(file, pw); used.push(pw); } catch (e) { if (!(e instanceof Locked)) throw e; st.textContent = 'That password did not open it.'; }
+        try { doc = await readAny(file, pw); used.push(typed = pw); } catch (e) { if (!(e instanceof Locked)) throw e; st.textContent = 'That password did not open it.'; }
       }
       if (skipped) { st.textContent = 'Skipped'; continue; }
       st.textContent = 'Reading the details';
       let info;
-      try { info = await understand(doc); } catch (e) { if (e?.code !== 'no_key') throw e; await queue(doc, file.name); st.textContent = QUEUED; continue; }
+      try { info = await understand(doc); } catch (e) { if (e?.code !== 'no_key') throw e; await queue(doc, file.name); if (typed) await keep(mask(file.name), typed); st.textContent = QUEUED; continue; }
+      if (typed) await keep(groupOf(info), typed);
       const { txns, partial } = await entries(doc, info, m => st.textContent = m);
       const done = await store(info, file.name, txns, partial);
       st.textContent = done.length ? done.join('. ') + (txns.length ? `. Entries saved: ${txns.length}.` : '.') + (partial ? ' Some pages could not be read.' : '') : 'No bill, balance or deposit was found in this file, so nothing was saved.';
@@ -383,56 +421,127 @@ async function readFiles(files) {
 }
 function askPw(line) {
   return new Promise(ok => {
-    const i = el('input', { type: 'password', 'aria-label': 'Password for this file', autocomplete: 'off' });
-    const f = el('form', { onsubmit: e => { e.preventDefault(); if (!i.value) return; f.remove(); ok(i.value); } }, i, el('div.act', { style: 'margin-top:8px' }, el('button.go', { type: 'submit' }, 'Open'), el('button', { type: 'button', onclick: () => { f.remove(); ok(null); } }, 'Skip')));
+    const [i, see] = secret({ 'aria-label': 'Password for this file' });
+    const f = el('form', { onsubmit: e => { e.preventDefault(); if (!i.value) return; f.remove(); ok(i.value); } }, i, el('div.act', { style: 'margin-top:8px' }, el('button.go', { type: 'submit' }, 'Open'), see, el('button', { type: 'button', onclick: () => { f.remove(); ok(null); } }, 'Skip')));
     line.append(f); i.focus();
     dlg.addEventListener('close', () => ok(null), { once: true });
   });
 }
 
+// ---------- saved statement passwords ----------
+// Not a password field, so the browser does not offer to replace the member's app password with it.
+function secret(a) {
+  const i = el('input.dots', { type: 'text', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', ...a });
+  const see = el('button', { type: 'button', onclick: () => { see.textContent = i.classList.toggle('dots') ? 'Show' : 'Hide'; } }, 'Show');
+  return [i, see];
+}
+const waiting = {}; // typed before this device could save them
+async function keep(group, pw) {
+  if (vault.get(group) === pw) return;
+  if (vault.ready) await vault.change({ [group]: pw }); else waiting[group] = pw;
+}
+const groupOf = info => [...S.bills, ...S.deposits].find(x => x.group && x.last4 && x.last4 === info.last4)?.group
+  || `${info.name.split(' ')[0] || 'Other'} ${{ card: 'cards', deposit: 'deposits' }[info.kind] || 'statements'}${info.owner ? ', ' + info.owner.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : ''}`;
+const groupsKnown = () => [...new Set([...S.bills, ...S.deposits].map(x => x.lock?.group || x.group).filter(Boolean).concat(vault.names()))].sort();
+function passwordsAsk() {
+  const n = groupsKnown().filter(g => !vault.get(g)).length;
+  if (!n || locked().length) return null;
+  return el('div.ask', {}, el('div', {}, el('b', {}, 'Save your statement passwords'), el('p.m', {}, 'Type each one once. New statements then open by themselves.')),
+    el('button.go', { onclick: passwordsForm }, 'Save passwords'));
+}
+const appPassword = () => el('label', {}, 'Your app password', el('input', { type: 'password', id: 'f-app', autocomplete: 'current-password', required: true }), el('span.m', { style: 'font-weight:400' }, 'The one you sign in with. It locks the passwords below, and is asked once on this device.'));
+// Checks the app password, then opens or starts the saved list. False when it is not the right one.
+async function openVault(err) {
+  try { const pw = $('#f-app').value; await Store.samePassword(pw); await vault.unlock(pw); }
+  catch (e) { err.textContent = e?.code === 'invalid_credentials' ? 'That is not your app password.' : 'That did not work. Check your connection and try again.'; return false; }
+  const w = { ...waiting }; if (Object.keys(w).length) await vault.change(w);
+  for (const k of Object.keys(w)) delete waiting[k];
+  return true;
+}
+function passwordsForm() {
+  const err = el('p.late', { role: 'alert' }), go = el('button.go', { type: 'submit' }, 'Save');
+  const rows = groupsKnown().map((g, n) => {
+    const [i, see] = secret({ id: 'sp-' + n, placeholder: vault.get(g) || waiting[g] ? 'Saved. Type here to change it' : '' });
+    return { g, i, node: [el('label', { for: 'sp-' + n }, g), el('div.pw', {}, i, vault.get(g) ? el('button', { type: 'button', onclick: guard(async () => { await vault.change({ [g]: null }); toast('Password removed'); passwordsForm(); render(); }) }, 'Remove') : null, see)] };
+  });
+  sheet('Statement passwords', el('p', {}, 'New statements open with these when you open the app.'),
+    el('form', { onsubmit: async e => {
+      e.preventDefault(); err.textContent = ''; go.disabled = true;
+      try {
+        if (!vault.ready && !await openVault(err)) return;
+        const typed = Object.fromEntries(rows.filter(r => r.i.value).map(r => [r.g, r.i.value]));
+        if (Object.keys(typed).length) await vault.change(typed);
+        shut(); render(); toast('Passwords saved'); openSaved();
+      } catch (x) { console.error(x?.code || x?.name); err.textContent = 'That did not save. Check your connection and try again.'; } finally { go.disabled = false; }
+    } }, !vault.ready && appPassword(), rows.length ? rows.flatMap(r => r.node) : el('p.m', {}, 'Passwords appear here after you open your first protected statement.'), err,
+      el('div.act', {}, go, el('button', { type: 'button', onclick: shut }, 'Cancel'))),
+    el('p.m', { style: 'margin-top:18px' }, 'They are locked on this device before they are stored, so nobody looking at the database can read them. If you forget your app password, you may have to type them again.'));
+}
+
 // ---------- unlocking statements that came by email ----------
+// Opens one stored statement and fills in its record. Gives 'ok', or 'wait' when the daily check will read it.
+async function openLocked(x, pw) {
+  const doc = await readPdf(await Store.file(x.lock.path), pw), old = x.lock.path, path = (x.biller ? 'bills/' : 'deposits/') + x.id, group = x.lock.group;
+  let info;
+  try { info = await understand(doc); } catch (e) {
+    if (e?.code !== 'no_key') throw e;
+    await queue(doc, x.lock.file, path);
+    await save(path, { group, lock: { ...x.lock, queued: true } });
+    x.lock = null; Store.dropFile(old); return 'wait';
+  }
+  if (x.biller) {
+    if (info.total == null) throw new Error('no amount');
+    await save(path, { group, amount: info.total, minDue: info.min, currency: info.currency, due: info.due || x.due || null, dueEstimated: !info.due && !!x.dueEstimated, lock: null, ...(info.total <= 0 ? { status: 'paid' } : {}) });
+  } else {
+    const f = info.deposits.find(d => d.last4 === x.last4 && d.principal != null) || (info.deposits.length === 1 ? info.deposits[0] : null);
+    if (f?.principal == null) throw new Error('no amount');
+    await save(path, { group, principal: f.principal, rate: f.rate, maturity: f.maturity, maturityAmount: f.maturityAmount, onMaturity: f.onMaturity || null, booked: f.start || x.booked || null, currency: info.currency, lock: null });
+  }
+  x.lock = null; Store.dropFile(old); return 'ok';
+}
+// New statements open by themselves with the saved passwords. Each is tried once until a password is added or changed.
+const tried = new Set(); let opening = false;
+async function openSaved() {
+  if (opening || !vault.names().length) return;
+  opening = true; let done = 0;
+  try {
+    for (const x of locked()) {
+      const pws = [...new Set([vault.get(x.lock.group), ...vault.all()].filter(Boolean))], mark = x.id + pws.join('\n');
+      if (tried.has(mark) || dlg.open) continue;
+      tried.add(mark);
+      const group = x.lock.group;
+      for (const pw of pws) try { await openLocked(x, pw); done++; await keep(group, pw); break; } catch (e) { if (e instanceof Locked) continue; console.error(e?.code || e?.message); break; }
+    }
+  } finally { opening = false; }
+  if (done) toast(`${done} new ${done === 1 ? 'statement' : 'statements'} opened with your saved passwords`);
+}
 function unlockForm(group) {
   const groups = {}; for (const x of locked()) (groups[x.lock.group] ||= []).push(x);
   const names = Object.keys(groups).sort((a, b) => (b === group) - (a === group));
   if (!names.length) { shut(); toast('Everything is unlocked'); return; }
-  sheet('Unlock documents', el('p.m', {}, 'Each file is opened on this device. Passwords are never saved or sent anywhere.'),
+  const err = el('p.late', { role: 'alert' }), app = !vault.ready && el('div', {}, appPassword(), err);
+  sheet('Unlock documents', el('p.m', {}, 'Type each password once. It is saved, locked, and used again for new statements.'), app,
     names.map((g, n) => {
-      const xs = groups[g], st = el('p.m', { role: 'status' }), i = el('input', { type: 'password', id: 'pw-' + n, autocomplete: 'off' }), btn = el('button.go', { type: 'submit' }, 'Unlock');
+      const xs = groups[g], st = el('p.m', { role: 'status' }), [i, see] = secret({ id: 'pw-' + n }), btn = el('button.go', { type: 'submit' }, 'Unlock');
       return el('form', { style: 'padding:14px 0;border-top:1px solid var(--line)', onsubmit: async e => {
-        e.preventDefault(); const pw = i.value; if (!pw) return; btn.disabled = true;
+        e.preventDefault(); const pw = i.value; if (!pw) return; btn.disabled = true; err.textContent = '';
+        if (!vault.ready && $('#f-app')?.value) { if (await openVault(err)) app.remove(); else { btn.disabled = false; return; } }
         let ok = 0, bad = 0, wrong = 0, wait = 0, lastErr = '';
         for (const [k, x] of xs.entries()) {
           if (!x.lock) continue;
           st.textContent = `Reading ${k + 1} of ${xs.length}`;
-          try {
-            const doc = await readPdf(await Store.file(x.lock.path), pw), old = x.lock.path, kind = x.biller ? 'bills/' : 'deposits/';
-            let info;
-            try { info = await understand(doc); } catch (e) {
-              if (e?.code !== 'no_key') throw e;
-              await queue(doc, x.lock.file, kind + x.id);
-              await save(kind + x.id, { lock: { ...x.lock, queued: true } });
-              x.lock = null; wait++; Store.dropFile(old); continue;
-            }
-            if (x.biller) {
-              if (info.total == null) throw new Error('no amount');
-              await save('bills/' + x.id, { amount: info.total, minDue: info.min, currency: info.currency, due: info.due || x.due || null, dueEstimated: !info.due && !!x.dueEstimated, lock: null, ...(info.total <= 0 ? { status: 'paid' } : {}) });
-            } else {
-              const f = info.deposits.find(d => d.last4 === x.last4 && d.principal != null) || (info.deposits.length === 1 ? info.deposits[0] : null);
-              if (f?.principal == null) throw new Error('no amount');
-              await save('deposits/' + x.id, { principal: f.principal, rate: f.rate, maturity: f.maturity, maturityAmount: f.maturityAmount, booked: f.start || x.booked || null, currency: info.currency, lock: null });
-            }
-            x.lock = null; ok++; Store.dropFile(old);
-          } catch (err) {
+          try { if (await openLocked(x, pw) === 'ok') ok++; else wait++; } catch (err) {
             if (err instanceof Locked) { wrong++; if (!ok && !wait) break; continue; }
             bad++; lastErr = err?.code || ''; console.error(lastErr || err?.message);
             if (['rate_limited', 'no_credit', 'bad_key', 'offline', 'not_allowed'].includes(lastErr)) break;
           }
         }
+        if (ok + wait) await keep(g, pw).catch(e => { console.error(e?.code || e?.name); waiting[g] = pw; });
         btn.disabled = false;
-        st.textContent = wrong && !ok && !wait ? 'That password did not open it. Check it and try again.' : `${ok + wait} of ${xs.length} unlocked.` + (wait ? ' The details will be filled in at the next daily check.' : '') + (wrong ? ` ${wrong} use a different password.` : '') + (bad ? ' ' + why({ code: lastErr }) : '');
+        st.textContent = wrong && !ok && !wait ? 'That password did not open it. Check it and try again.' : `${ok + wait} of ${xs.length} unlocked.` + (vault.get(g) === pw ? ' Password saved.' : '') + (wait ? ' The details will be filled in at the next daily check.' : '') + (wrong ? ` ${wrong} use a different password.` : '') + (bad ? ' ' + why({ code: lastErr }) : '');
         if (ok + wait === xs.length) { i.disabled = btn.disabled = true; i.value = ''; }
       } }, el('b', {}, g), xs.length > 1 ? ` (${xs.length} documents)` : '', el('p.m', {}, xs[0].lock.hint || 'The password you normally use for this file.'),
-        el('label', { for: 'pw-' + n }, 'Password'), el('div', { style: 'display:flex;gap:10px;align-items:end' }, i, btn), st);
+        el('label', { for: 'pw-' + n }, 'Password'), el('div.pw', {}, i, see, btn), st);
     }), el('div.act', {}, el('button', { onclick: shut }, 'Close')));
 }
 
@@ -460,13 +569,13 @@ function authForm(title, fields, button, onsubmit, links, msg) {
     err, el('div.act', {}, go, links)));
 }
 const link = (t, f) => el('button.t', { type: 'button', onclick: f }, t);
-const signIn = msg => authForm('Sign in', ['mail', 'pw'], 'Sign in', async (m, p) => { await Store.signIn(m, p); await start(); }, [link('First time here', signUp), link('Forgot password', forgot)], msg);
+const signIn = msg => authForm('Sign in', ['mail', 'pw'], 'Sign in', async (m, p) => { await Store.signIn(m, p); await start(p); }, [link('First time here', signUp), link('Forgot password', forgot)], msg);
 const sent = text => $('#main').replaceChildren(el('h1', {}, 'Check your email'), el('p', {}, text), el('div.act', {}, el('button.go', { onclick: () => signIn() }, 'Go to sign in')));
 const signUp = () => authForm('Choose your password', ['mail', 'new'], 'Continue', async (m, p) => { await Store.signUp(m, p); sent('Tap the link in the email we just sent you. Then sign in here with the password you chose.'); }, [link('Back', () => signIn())]);
 const forgot = () => authForm('Reset your password', ['mail'], 'Email me a link', async m => { await Store.forgot(m); sent('Tap the link in the email to choose a new password.'); }, [link('Back', () => signIn())]);
-const newPassword = () => authForm('Choose a new password', ['new'], 'Save password', async (m, p) => { await Store.setPassword(p); recovering = false; await start(); toast('Password saved'); }, []);
+const newPassword = () => authForm('Choose a new password', ['new'], 'Save password', async (m, p) => { await Store.setPassword(p); recovering = false; await start(p); toast('Password saved'); }, []);
 Store.onRecovery(() => { recovering = true; newPassword(); });
-async function start() {
+async function start(password) {
   const signed = await Store.signedIn();
   if (recovering) return;
   if (!signed) return signIn();
@@ -474,7 +583,9 @@ async function start() {
     if (!await Store.isMember()) { await Store.signOut(); return signIn('This account is not on the family list.'); }
     document.body.classList.remove('out');
     S.tab = views[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
-    Store.onChange = d => { Object.assign(S, d); render(); };
+    // Saved statement passwords must never stop the app from opening.
+    try { if (password) { if (await vault.unlock(password)) toast('Your app password changed, so please save your statement passwords again.'); } else await vault.resume(); } catch (e) { console.error('saved passwords', e?.code || e?.name); }
+    Store.onChange = d => { Object.assign(S, d); render(); openSaved(); };
     await Store.load();
   } catch (e) {
     console.error(e?.code || e?.message);
@@ -484,7 +595,7 @@ async function start() {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '5';
+const VERSION = '6';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

@@ -14,7 +14,11 @@ This repository holds no family data, passwords or secret keys. The Supabase add
 
 ## How documents are read
 
-Files are opened in the browser, and passwords never leave it. Long card and account numbers are masked, then the text goes to `family-money-read`, which asks Claude for the details. The uploaded file is not stored. Statements that arrive by email stay in a private Supabase folder, still password protected, until they are unlocked.
+Files are opened in the browser. HDFC deposit advices and HDFC and HSBC card statements are read right there. For anything else, long card and account numbers are masked, then the text goes to `family-money-read`, which asks Claude for the details. The uploaded file is not stored. Statements that arrive by email stay in a private Supabase folder, still password protected, until they are unlocked.
+
+## Saved statement passwords
+
+Each member can save the passwords of their statements, and new statements then open by themselves when the app is opened. The browser encrypts the passwords (AES-GCM) with a key that is protected by the member's app password (PBKDF2-SHA-256, 600,000 rounds), so `family_money_vault` holds only scrambled text and nothing on the server can open a statement. The opened key stays in the browser's IndexedDB until sign-out. After a forgotten app password, a device that still holds the key carries the saved passwords over. On any other device they have to be typed again.
 
 ## Releasing a change
 

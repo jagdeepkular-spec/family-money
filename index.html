@@ -40,6 +40,11 @@ nav button[aria-current=page]{color:var(--ink);background:var(--soft)}
 .row .late,.late{color:var(--red)!important}
 .row>button:last-child{min-width:104px;padding:8px 12px;font-size:15px}
 @media(max-width:560px){.row{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:start;padding:12px 0 6px}.row .n{grid-row:span 2}.row>button:last-child{justify-self:end;min-width:0;border:0;background:none;padding:6px 0 6px 20px;text-decoration:underline;text-underline-offset:3px}}
+.fd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 18px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}
+.fd .n{border:0;background:none;padding:0;text-align:left;border-radius:4px}.fd .n span{display:block;font-weight:400;font-size:14px;color:var(--mute)}
+.fd dl{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 18px;margin:4px 0 0}.fd dt{font-size:14px;color:var(--mute)}.fd dd{margin:0;font-weight:700}
+@media(max-width:560px){.fd dl{grid-template-columns:repeat(2,minmax(0,1fr))}.fd>button:last-of-type{border:0;background:none;padding:6px 0 6px 20px;text-decoration:underline;text-underline-offset:3px}}
+.dots{-webkit-text-security:disc}.pw{display:flex;gap:10px;align-items:end}.pw input{flex:1}.pw button{flex:none}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.chips button{border-radius:99px;font-size:15px}.chips [aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .ask{background:var(--soft);border-radius:14px;padding:16px 18px;margin:22px 0;display:flex;flex-wrap:wrap;gap:12px;align-items:center}.ask div{flex:1 1 260px}
 .drop{border:2px dashed var(--mute);border-radius:16px;padding:32px 20px;text-align:center;margin:8px 0}.drop.on{background:var(--sun);color:var(--on)}.drop p{margin:6px auto}
@@ -60,7 +65,7 @@ a{color:inherit}.scroll{overflow-x:auto}table{width:100%;border-collapse:collaps
 <dialog id="dlg" aria-labelledby="dt"></dialog>
 <div id="toast" role="status" hidden></div>
 <input type="file" id="file" multiple hidden accept=".pdf,.csv,.txt,.xls,.xlsx,image/jpeg,image/png,image/webp">
-<script src="lib/supabase.js?v=5"></script>
-<script src="data.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="lib/supabase.js?v=6"></script>
+<script src="data.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body></html>
