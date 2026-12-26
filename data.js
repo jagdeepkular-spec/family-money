@@ -15,7 +15,7 @@ const Store = (() => {
     }
     const sign = JSON.stringify(rows); if (sign === last) return;
     last = sign;
-    onChange(Object.fromEntries(KINDS.map(k => [k, rows.filter(r => r.kind === k).map(r => ({ ...r.data, id: r.id }))])));
+    onChange(Object.fromEntries(KINDS.map(k => [k, rows.filter(r => r.kind === k && !(k === 'inbox' && r.data.done)).map(r => ({ ...r.data, id: r.id }))])));
   }
   return {
     load,
