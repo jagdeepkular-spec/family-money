@@ -1,0 +1,468 @@
+{
+const $ = (s, r = document) => r.querySelector(s);
+// el('div.cls', {attrs}, ...children): text always goes in as text, never markup
+const el = (t, a, ...kids) => {
+  const [tag, ...cls] = t.split('.'), e = document.createElement(tag);
+  if (cls.length) e.className = cls.join(' ');
+  for (const [k, v] of Object.entries(a || {})) {
+    if (k.startsWith('on')) e[k] = v;
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter(x => x != null && x !== false).map(x => x.nodeType ? x : String(x)));
+  return e;
+};
+
+const S = { bills: null, accounts: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', type: 'all', who: 'all', edit: null };
+const TYPES = { card: 'Credit card', property: 'Dubai property', home: 'Home and other' };
+const CUR = ['INR', 'AED', 'CAD', 'USD'];
+
+// ---------- dates and money ----------
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const isDate = s => /^\d{4}-\d\d-\d\d$/.test(s || '');
+const asDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const days = s => Math.round((asDate(s) - asDate(today())) / 864e5);
+const show = s => isDate(s) ? asDate(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: Math.abs(days(s)) < 200 ? undefined : 'numeric' }) : '';
+const when = s => { const n = days(s); return n < -1 ? `${-n} days late` : n === -1 ? '1 day late' : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; };
+const num = v => { if (v == null || v === '') return null; const n = typeof v === 'number' ? v : parseFloat(String(v).replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : null; };
+const money = (n, c) => {
+  const s = Math.abs(n).toLocaleString(c === 'INR' ? 'en-IN' : 'en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  return (n < 0 ? '−' : '') + (c === 'INR' ? '₹' : (c || '') + ' ') + s;
+};
+const totals = (list, f) => {
+  const t = {};
+  for (const x of list) { const n = f(x); if (n != null) t[x.currency || 'INR'] = (t[x.currency || 'INR'] || 0) + n; }
+  return Object.entries(t).sort((a, b) => CUR.indexOf(a[0]) - CUR.indexOf(b[0]));
+};
+
+// ---------- views ----------
+const open = () => S.bills.filter(b => b.status !== 'paid');
+const byDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999');
+const upcoming = () => open().filter(b => isDate(b.due) && days(b.due) >= 0).sort(byDue);
+const late = () => open().filter(b => isDate(b.due) && days(b.due) < 0 && !b.autopay).sort(byDue);
+const locked = () => [...open(), ...S.deposits].filter(x => x.lock && !x.lock.queued);
+
+function billRow(b) {
+  const isPaid = b.status === 'paid', od = !isPaid && isDate(b.due) && days(b.due) < 0 && !b.autopay;
+  const sub = [b.owner, b.property, b.autopay && !isPaid && 'Pays automatically'].filter(Boolean).join(' · ') || TYPES[b.type];
+  const dueTxt = isPaid ? 'Paid' + (b.paidOn ? ' ' + show(b.paidOn) : '') : isDate(b.due) ? `${b.dueEstimated ? 'About ' : ''}${show(b.due)}, ${when(b.due)}` : 'No date yet';
+  return el('div.row', {},
+    el('button.n', { onclick: () => billForm(b) }, b.biller, el('span', {}, sub)),
+    el('div.a', {}, b.amount != null ? money(b.amount, b.currency) : 'Amount needed', el('span' + (od ? '.late' : ''), {}, dueTxt)),
+    b.lock?.queued && !isPaid ? el('span.m', {}, 'Being read') : b.lock && !isPaid ? el('button', { onclick: () => unlockForm(b.lock.group) }, 'Unlock')
+      : el('button', { onclick: () => pay(b, !isPaid) }, isPaid ? 'Undo' : 'Mark paid'));
+}
+const section = (title, list, note) => list.length ? [el('h2', {}, title), note && el('p.m', {}, note), ...list.map(billRow)] : [];
+const sums = (label, pairs) => pairs.length ? [el('div', {}, el('small', {}, label), el('p', {}, pairs.map(([c, n]) => el('b', {}, money(n, c)))))] : [];
+
+function unlockAsk() {
+  const n = locked().length;
+  if (!n) return null;
+  return el('div.ask', {}, el('div', {}, el('b', {}, `${n} ${n === 1 ? 'document needs' : 'documents need'} a password`), el('p.m', {}, 'Type each password once and the amounts and dates fill in.')),
+    el('button.go', { onclick: () => unlockForm() }, 'Unlock them'));
+}
+
+const views = {
+  home() {
+    const up = upcoming(), od = late(), next = od[0] || up.find(b => !b.autopay) || up[0];
+    const month = [...od, ...up.filter(b => days(b.due) <= 30)];
+    const unknown = month.filter(b => b.amount == null).length;
+    const nodate = open().filter(b => !isDate(b.due));
+    return [
+      next ? el('section.hero', {}, el('small', {}, od.length ? 'Check this first' : 'Next bill to pay'),
+        el('div.big', {}, next.amount != null ? money(next.amount, next.currency) : next.biller),
+        el('p', {}, `${next.amount != null ? next.biller + (next.property ? ', ' + next.property : '') : 'Amount needed'}. ${next.dueEstimated ? 'Due about' : 'Due'} ${show(next.due)}, ${when(next.due)}.`),
+        el('div.act', {}, next.lock && !next.lock.queued ? el('button', { onclick: () => unlockForm(next.lock.group) }, 'Unlock amount') : el('button', { onclick: () => pay(next, true) }, 'Mark paid'),
+          el('button.t', { onclick: () => billForm(next) }, 'Details')))
+        : el('section.hero', {}, el('div.big', {}, 'Nothing due'), el('p', {}, 'New bills appear here when they reach your email or you add them.')),
+      month.length > 0 && el('div.sums', {}, sums('Due in the next 30 days', totals(month, b => b.amount))),
+      unknown > 0 && el('p.m', {}, `${unknown} more ${unknown === 1 ? 'bill is' : 'bills are'} due with no amount yet, so the real total is higher.`),
+      unlockAsk(),
+      ...section('Coming up', [...od, ...up].filter(b => b !== next).slice(0, 6)),
+      ...section('Needs a look', nodate),
+      el('h2', {}, 'Savings'),
+      savingsSums() || el('p.m', {}, 'Deposits and balances show here once their documents are read.'),
+      syncNote()];
+  },
+  bills() {
+    const f = b => (S.type === 'all' || b.type === S.type) && (S.who === 'all' || b.owner === S.who);
+    const up = upcoming().filter(f), paid = S.bills.filter(b => b.status === 'paid' && f(b)).sort((a, b) => (b.paidOn || b.due || '').localeCompare(a.paidOn || a.due || ''));
+    const auto = open().filter(b => f(b) && b.autopay && isDate(b.due) && days(b.due) < 0);
+    const body = [
+      ...section('Past due', late().filter(f)),
+      ...section('This week', up.filter(b => days(b.due) <= 7)),
+      ...section('Later', up.filter(b => days(b.due) > 7)),
+      ...section('No due date yet', open().filter(b => f(b) && !isDate(b.due))),
+      ...section('Should have been paid automatically', auto),
+      ...section('Paid', paid.slice(0, 40))];
+    return [el('h1', {}, 'Bills'),
+      chips('type', [['all', 'All'], ...Object.entries({ card: 'Cards', property: 'Dubai property', home: 'Home' })]),
+      whoChips(S.bills), ...(body.length ? body : [el('p', {}, 'No bills here.')]), syncNote()];
+  },
+  savings() {
+    const f = x => S.who === 'all' || x.owner === S.who;
+    const fd = S.deposits.filter(f).sort((a, b) => (a.maturity || '9' + (b.booked || '')).localeCompare(b.maturity || '9' + (a.booked || '')));
+    return [el('h1', {}, 'Savings'), savingsSums(f), whoChips([...S.deposits, ...S.accounts]), unlockAsk(),
+      el('h2', {}, 'Fixed deposits'),
+      fd.length ? fd.map(d => el('div.row', {},
+        el('button.n', { onclick: () => fdForm(d) }, `${d.bank} deposit ${d.last4 || ''}`, el('span', {}, [d.owner, d.rate != null && d.rate + '%', d.booked && 'opened ' + show(d.booked)].filter(Boolean).join(' · '))),
+        el('div.a', {}, d.principal != null ? money(d.principal, d.currency) : 'Amount needed',
+          el('span' + (d.maturity && days(d.maturity) < 0 ? '.late' : ''), {}, d.maturity ? (days(d.maturity) < 0 ? 'Matured ' : 'Matures ') + show(d.maturity) : 'No maturity date')),
+        d.lock?.queued ? el('span.m', {}, 'Being read') : d.lock ? el('button', { onclick: () => unlockForm(d.lock.group) }, 'Unlock') : el('button', { onclick: () => fdForm(d) }, 'Edit')))
+        : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
+      el('h2', {}, 'Bank accounts'),
+      S.accounts.filter(f).length ? S.accounts.filter(f).map(a => el('div.row', {},
+        el('button.n', { onclick: () => acctForm(a) }, `${a.bank} ${a.last4 || ''}`, el('span', {}, a.owner || a.kind || 'Account')),
+        el('div.a', {}, a.balance != null ? money(a.balance, a.currency) : 'No balance', el('span', {}, a.asOf ? 'on ' + show(a.asOf) : '')),
+        el('button', { onclick: () => acctForm(a) }, 'Edit')))
+        : el('div.ask', {}, el('div', {}, el('b', {}, 'No bank accounts yet'), el('p.m', {}, 'Upload the latest statement for each account. The balance and transactions are read for you.')), el('button.go', { onclick: pick }, 'Upload statement'))];
+  },
+  documents() {
+    const drop = el('div.drop', {}, el('b', {}, 'Drop statements, deposit advices or bills here'),
+      el('p.m', {}, 'PDF, photo, Excel or CSV. Several at once is fine.'), el('button.go', { onclick: pick }, 'Choose files'));
+    drop.ondragover = e => { e.preventDefault(); drop.classList.add('on'); };
+    drop.ondragleave = () => drop.classList.remove('on');
+    drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); readFiles([...e.dataTransfer.files]); };
+    const list = [...S.statements].sort((a, b) => (b.added || '').localeCompare(a.added || ''));
+    return [el('h1', {}, 'Documents'), drop,
+      el('p.m', {}, 'Claude reads the text of each file to pick out the details. Long account and card numbers are hidden first. The app keeps those details, not your upload or its password.'),
+      S.inbox.length > 0 && el('h2', {}, 'Waiting to be read'),
+      ...S.inbox.map(d => el('div.row', {}, el('div', {}, el('b', {}, d.file), el('div.m', {}, 'Read at the next daily check')), el('span'), el('button', { onclick: guard(() => Store.remove('inbox/' + d.id)) }, 'Remove'))),
+      list.length > 0 && el('h2', {}, 'Read so far'),
+      ...list.map(d => el('div.row', {}, el('button.n', { onclick: () => docView(d) }, d.title || d.file, el('span', {}, [d.owner, d.from && d.to && `${show(d.from)} to ${show(d.to)}`].filter(Boolean).join(' · ') || d.file)),
+        el('div.a', {}, (d.txns || []).length ? `${d.txns.length} ${d.txns.length === 1 ? 'entry' : 'entries'}` : '', el('span', {}, 'added ' + show(d.added))), el('button', { onclick: () => docView(d) }, 'View')))];
+  }
+};
+function savingsSums(f = () => true) {
+  const a = sums('Fixed deposits', totals(S.deposits.filter(f), d => d.principal)), b = sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance));
+  return a.length + b.length ? el('div.sums', {}, a, b) : null;
+}
+function chips(key, opts) { return el('div.chips', { role: 'group' }, opts.map(([v, t]) => el('button', { 'aria-pressed': String(S[key] === v), onclick: () => { S[key] = v; render(); } }, t))); }
+function whoChips(list) {
+  const who = [...new Set(list.map(x => x.owner).filter(Boolean))].sort();
+  if (S.who !== 'all' && !who.includes(S.who)) S.who = 'all';
+  return who.length > 1 ? chips('who', [['all', 'Everyone'], ...who.map(w => [w, w])]) : null;
+}
+function syncNote() {
+  const m = S.meta.find(x => x.id === 'sync');
+  return m?.lastRun ? el('p.m', { style: 'margin-top:32px' }, `Email last checked ${new Date(m.lastRun).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Bills are checked every morning, and you are reminded from 3 days before a due date.`) : null;
+}
+function render() {
+  if (!S.bills) return;
+  document.querySelectorAll('[data-tab]').forEach(b => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('#main').replaceChildren(...views[S.tab]().flat().filter(Boolean));
+}
+function go(tab) { S.tab = views[tab] ? tab : 'home'; render(); scrollTo(0, 0); }
+
+// ---------- saving ----------
+const save = Store.save; // changes only the given fields when the record exists
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast('That did not save. Check your connection and try again.'); } };
+const pay = guard(async (b, yes) => {
+  await save('bills/' + b.id, { status: yes ? 'paid' : 'open', paidOn: yes ? today() : null });
+  toast(yes ? `${b.biller} marked paid` : `${b.biller} is open again`, yes && (() => pay(b, false)));
+});
+let tt;
+function toast(msg, undo) {
+  const t = $('#toast'); clearTimeout(tt);
+  t.replaceChildren(el('span', { style: 'padding:8px 8px 8px 0' }, msg), undo ? el('button', { onclick: () => { t.hidden = true; undo(); } }, 'Undo') : '');
+  t.hidden = false; tt = setTimeout(() => t.hidden = true, 6000);
+}
+
+// ---------- dialogs ----------
+const dlg = $('#dlg');
+function sheet(title, ...kids) { dlg.replaceChildren(el('h2', { id: 'dt' }, title), ...kids.flat().filter(Boolean)); if (!dlg.open) dlg.showModal(); }
+const shut = () => { S.edit = null; dlg.close(); };
+dlg.addEventListener('close', () => { S.edit = null; });
+const field = (label, id, v, a = {}) => el('label', {}, label, el('input', { id, value: v ?? '', autocomplete: 'off', ...a }));
+const select = (label, id, v, opts) => { const s = el('select', { id }, opts.map(([k, t]) => el('option', { value: k }, t))); s.value = v ?? opts[0][0]; return el('label', {}, label, s); };
+const val = id => $('#' + id, dlg)?.value.trim() || '';
+const newId = p => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const curSel = v => select('Currency', 'f-cur', v || 'INR', CUR.map(c => [c, c]));
+const amt = { inputmode: 'decimal' };
+function actions(onsave, path) {
+  const go = el('button.go', { onclick: guard(async () => { go.disabled = true; try { await onsave(); } finally { go.disabled = false; } }) }, 'Save');
+  let sure = false;
+  const del = path && el('button.t', { onclick: guard(async () => { if (!sure) { sure = true; del.textContent = 'Tap again to delete'; return; } await Store.remove(path); shut(); toast('Deleted'); }) }, 'Delete');
+  return el('div.act', {}, go, el('button', { onclick: shut }, 'Cancel'), del);
+}
+function billForm(b = {}, extra) {
+  S.edit = { kind: 'bill', id: b.id };
+  const mail = b.emailUrl?.startsWith('https://mail.google.com/') ? el('a', { href: b.emailUrl, target: '_blank', rel: 'noopener' }, 'Open the email') : null;
+  const payUrl = b.payUrl?.startsWith('https://') ? el('a', { href: b.payUrl, target: '_blank', rel: 'noopener' }, 'Open the payment page') : null;
+  const err = el('p.late', { role: 'alert' });
+  sheet(b.id ? b.biller : 'Add a bill', b.note && el('p', {}, b.note), extra,
+    b.minDue != null && el('p.m', {}, `Minimum due: ${money(b.minDue, b.currency)}`),
+    (mail || payUrl) && el('p', {}, mail, mail && payUrl ? ' · ' : '', payUrl),
+    field('Who is it to?', 'f-biller', b.biller),
+    el('div.two', {}, field('Amount', 'f-amount', b.amount, amt), curSel(b.currency)),
+    el('div.two', {}, field('Due date', 'f-due', b.due, { type: 'date' }), select('Type', 'f-type', b.type, Object.entries(TYPES))),
+    el('div.two', {}, field('Family member', 'f-owner', b.owner), field('Property', 'f-prop', b.property)),
+    el('label.ck', {}, el('input', { type: 'checkbox', id: 'f-auto', checked: !!b.autopay }), 'Pays automatically'), err,
+    actions(async () => {
+      if (!val('f-biller')) { err.textContent = 'Add who the bill is to.'; return; }
+      const amount = num(val('f-amount')), due = val('f-due') || null;
+      const d = { biller: val('f-biller'), amount, currency: val('f-cur'), due, type: val('f-type'), owner: val('f-owner'), property: val('f-prop'), autopay: $('#f-auto').checked, status: b.status || 'open' };
+      if (due !== (b.due || null)) d.dueEstimated = false;
+      if (amount != null && b.lock) d.lock = null;
+      await save('bills/' + (b.id || newId('bill')), d); shut(); toast('Bill saved');
+    }, b.id && 'bills/' + b.id));
+}
+function fdForm(d = {}) {
+  S.edit = { kind: 'fd', id: d.id };
+  const mail = d.emailUrl?.startsWith('https://mail.google.com/') ? el('p', {}, el('a', { href: d.emailUrl, target: '_blank', rel: 'noopener' }, 'Open the email')) : null;
+  sheet(d.id ? `${d.bank} deposit ${d.last4 || ''}` : 'Add a fixed deposit', mail,
+    el('div.two', {}, field('Bank', 'f-bank', d.bank), field('Last 4 digits', 'f-l4', d.last4, { maxlength: 4, inputmode: 'numeric' })),
+    el('div.two', {}, field('Deposit amount', 'f-amount', d.principal, amt), curSel(d.currency)),
+    el('div.two', {}, field('Interest rate %', 'f-rate', d.rate, amt), field('Amount at maturity', 'f-mat', d.maturityAmount, amt)),
+    el('div.two', {}, field('Opened', 'f-start', d.booked, { type: 'date' }), field('Matures', 'f-due', d.maturity, { type: 'date' })),
+    field('Family member', 'f-owner', d.owner),
+    actions(async () => {
+      const p = num(val('f-amount'));
+      await save('deposits/' + (d.id || newId('fd')), { bank: val('f-bank') || 'Bank', last4: val('f-l4'), principal: p, currency: val('f-cur'), rate: num(val('f-rate')), maturityAmount: num(val('f-mat')), booked: val('f-start') || null, maturity: val('f-due') || null, owner: val('f-owner'), ...(p != null && d.lock ? { lock: null } : {}) });
+      shut(); toast('Deposit saved');
+    }, d.id && 'deposits/' + d.id));
+}
+function acctForm(a = {}) {
+  S.edit = { kind: 'acct', id: a.id };
+  sheet(a.id ? `${a.bank} ${a.last4 || ''}` : 'Add a bank account',
+    el('div.two', {}, field('Bank', 'f-bank', a.bank), field('Last 4 digits', 'f-l4', a.last4, { maxlength: 4, inputmode: 'numeric' })),
+    el('div.two', {}, field('Balance', 'f-amount', a.balance, amt), curSel(a.currency)),
+    el('div.two', {}, field('Balance on', 'f-due', a.asOf || today(), { type: 'date' }), field('Family member', 'f-owner', a.owner)),
+    actions(async () => { await save('accounts/' + (a.id || newId('acct')), { bank: val('f-bank') || 'Bank', last4: val('f-l4'), balance: num(val('f-amount')), currency: val('f-cur'), asOf: val('f-due') || null, owner: val('f-owner') }); shut(); toast('Account saved'); }, a.id && 'accounts/' + a.id));
+}
+function addMenu() {
+  sheet('Add', el('p', {}, 'Upload a statement, deposit advice or bill and the details are filled in for you.'),
+    el('div.act', {}, el('button.go', { onclick: () => { shut(); pick(); } }, 'Upload files')),
+    el('p.m', { style: 'margin-top:22px' }, 'Or type it in'),
+    el('div.act', { style: 'margin-top:6px' }, el('button', { onclick: () => billForm() }, 'Bill'), el('button', { onclick: () => fdForm() }, 'Fixed deposit'), el('button', { onclick: () => acctForm() }, 'Bank account')),
+    el('div.act', {}, el('button.t', { onclick: shut }, 'Close'), el('button.t', { onclick: async () => { shut(); await Store.signOut(); location.reload(); } }, 'Sign out')));
+}
+function docView(d) {
+  let sure = false;
+  const del = el('button.t', { onclick: guard(async () => { if (!sure) { sure = true; del.textContent = 'Tap again to delete'; return; } await Store.remove('statements/' + d.id); shut(); }) }, 'Delete');
+  sheet(d.title || d.file, el('p.m', {}, d.file), d.partial && el('p.late', {}, 'Some pages could not be read, so entries may be missing.'),
+    (d.txns || []).length ? el('div.scroll', {}, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Date'), el('th', {}, 'Details'), el('th', {}, 'Amount'))),
+      el('tbody', {}, d.txns.slice(0, 300).map(t => el('tr', {}, el('td', { style: 'white-space:nowrap' }, show(t.d) || t.d), el('td', {}, t.t), el('td', {}, money(num(t.a) || 0, d.currency))))))) : el('p', {}, 'No entries in this document.'),
+    d.txns?.length > 300 && el('p.m', {}, `Showing the first 300 of ${d.txns.length}.`),
+    el('div.act', {}, el('button.go', { onclick: shut }, 'Close'), del));
+}
+
+// ---------- reading documents ----------
+let pdfLib;
+async function pdfjs() {
+  if (!pdfLib) { await import('./lib/pdf-worker.js'); pdfLib = await import('./lib/pdf.js'); pdfLib.GlobalWorkerOptions.workerSrc = './lib/pdf-worker.js'; }
+  return pdfLib;
+}
+class Locked extends Error {}
+async function readPdf(bytes, password) {
+  const lib = await pdfjs(); let doc;
+  try { doc = await lib.getDocument({ data: bytes.slice(), password, isEvalSupported: false }).promise; }
+  catch (e) { if (e?.name === 'PasswordException') throw new Locked(); throw e; }
+  let text = '';
+  for (let p = 1; p <= doc.numPages; p++) {
+    const items = (await (await doc.getPage(p)).getTextContent()).items, lines = [];
+    for (const i of items) { if (!i.str?.trim()) continue; const y = Math.round(i.transform[5] / 3); (lines[lines.length - 1]?.y === y ? lines[lines.length - 1] : (lines.push({ y, s: [] }), lines[lines.length - 1])).s.push(i.str); }
+    text += lines.map(l => l.s.join('  ')).join('\n') + '\n\n';
+  }
+  if (text.replace(/\s/g, '').length > 80) return { text };
+  const images = []; // scanned: hand over pictures of the first pages
+  for (let p = 1; p <= Math.min(doc.numPages, 4); p++) {
+    const page = await doc.getPage(p), vp = page.getViewport({ scale: 1.8 }), c = el('canvas', { width: vp.width, height: vp.height });
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    images.push(await new Promise(r => c.toBlob(r, 'image/jpeg', .85)));
+  }
+  return { text: '', images, partial: doc.numPages > 4 };
+}
+async function jpeg(file) { // photos are resized so they upload quickly
+  const b = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(b.width, b.height)), c = el('canvas', { width: Math.round(b.width * k), height: Math.round(b.height * k) });
+  c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+  return new Promise(ok => c.toBlob(ok, 'image/jpeg', .85));
+}
+async function readAny(file, password) {
+  const n = file.name.toLowerCase();
+  if (file.type.startsWith('image/')) return { text: '', images: [await jpeg(file)] };
+  if (n.endsWith('.pdf')) return readPdf(new Uint8Array(await file.arrayBuffer()), password);
+  if (/\.xlsx?$/.test(n)) {
+    if (!window.XLSX) await new Promise((ok, no) => document.head.append(el('script', { src: 'lib/xlsx.js', onload: ok, onerror: no })));
+    const wb = XLSX.read(await file.arrayBuffer());
+    return { text: wb.SheetNames.map(s => XLSX.utils.sheet_to_csv(wb.Sheets[s])).join('\n') };
+  }
+  return { text: await file.text() };
+}
+const mask = t => t.replace(/\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{9,}\b/g, m => 'XXXX' + m.replace(/\D/g, '').slice(-4));
+async function understand(doc) {
+  const t = mask(doc.text), body = t.length > 60000 ? t.slice(0, 45000) + '\n[...]\n' + t.slice(-15000) : t;
+  const r = await Store.read('details', doc.images ? '' : body, doc.images);
+  const dt = v => isDate(v) ? v : null, s = (v, n = 80) => typeof v === 'string' ? v.slice(0, n) : '';
+  return { kind: ['card', 'bank', 'deposit', 'bill'].includes(r.kind) ? r.kind : 'other', name: s(r.name), owner: s(r.owner), last4: s(r.last4).replace(/\W/g, '').slice(-4), currency: CUR.includes(r.currency) ? r.currency : 'INR',
+    from: dt(r.from), to: dt(r.to), total: num(r.total_due), min: num(r.min_due), due: dt(r.due_date), balance: num(r.balance), property: s(r.property),
+    deposits: (Array.isArray(r.deposits) ? r.deposits : []).slice(0, 60).map(d => ({ last4: s(d.last4).replace(/\W/g, '').slice(-4), principal: num(d.principal), rate: num(d.rate), start: dt(d.start), maturity: dt(d.maturity), maturityAmount: num(d.maturity_amount) })) };
+}
+async function entries(doc, info, say) {
+  if (!['card', 'bank'].includes(info.kind)) return { txns: [], partial: false };
+  const t = mask(doc.text), parts = [], out = []; let partial = !!doc.partial;
+  if (doc.images) parts.push('');
+  else for (let i = 0; i < t.length;) { let j = Math.min(i + 14000, t.length); if (j < t.length) { const k = t.lastIndexOf('\n', j); if (k > i) j = k; } parts.push(t.slice(i, j)); i = j; }
+  if (parts.length > 14) { parts.length = 14; partial = true; }
+  for (const [i, p] of parts.entries()) {
+    say(`Reading entries, part ${i + 1} of ${parts.length}`);
+    try {
+      const r = await Store.read('entries', p, doc.images);
+      for (const x of r.entries || []) if (num(x.amount) != null) out.push({ d: isDate(x.date) ? x.date : '', t: String(x.text ?? '').slice(0, 90), a: num(x.amount) });
+    } catch (e) { partial = true; if (e?.code !== 'unreadable') break; }
+  }
+  if (out.length > 1500) { out.length = 1500; partial = true; }
+  return { txns: out, partial };
+}
+const why = e => ({ rate_limited: 'Too many documents just now. Try again in a few minutes.', no_credit: 'The Claude account that reads documents is out of credit.', bad_key: 'The key for reading documents is not working. Check it in Supabase.',
+  no_key_photo: 'Photos need automatic reading, which is not switched on yet. Type the details in with Add instead.', offline: 'Could not reach the server. Check your connection and try again.', not_allowed: 'Your sign-in has ended. Reload the page and sign in.' })[e?.code] || 'This file could not be read. You can type the details in with Add instead.';
+// Without a reading key, the text waits in the inbox and is read at the next daily check.
+const QUEUED = 'Opened. The details will be filled in at the next daily check.';
+async function queue(doc, file, target) {
+  if (doc.images) throw { code: 'no_key_photo' };
+  await save('inbox/' + newId('doc'), { file: mask(file), text: mask(doc.text).slice(0, 400000), target: target || null, added: today() });
+}
+
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'item';
+async function store(info, file, txns, partial) {
+  const owner = info.owner ? info.owner.replace(/\s+/g, ' ').trim().replace(/\b(mr|mrs|ms)\.?\s+/i, '').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : '';
+  const known = ow => [...S.bills, ...S.deposits].map(x => x.owner).find(o => o && ow && o.toLowerCase() === ow.toLowerCase()) || ow;
+  const who = known(owner), done = [];
+  if ((info.kind === 'card' || info.kind === 'bill') && (info.total != null || info.due)) {
+    const same = S.bills.find(b => info.last4 && b.last4 === info.last4 && b.type === 'card' && info.kind === 'card' && (!b.due || !info.due || Math.abs(asDate(b.due) - asDate(info.due)) < 15 * 864e5))
+      || S.bills.find(b => info.due && b.due === info.due && b.amount === info.total && b.currency === info.currency);
+    const paidOff = info.total != null && info.total <= 0;
+    const d = { amount: info.total, minDue: info.min, due: info.due || same?.due || null, dueEstimated: !info.due && !!same?.dueEstimated, currency: info.currency, lock: null };
+    await save('bills/' + (same?.id || slug(`${info.name} ${info.last4} ${info.due || info.to || today()}`)), same ? { ...d, ...(paidOff ? { status: 'paid' } : {}) }
+      : { ...d, biller: info.kind === 'card' ? `${info.name} ${info.last4}`.trim() : info.name || 'Bill', type: info.kind === 'card' ? 'card' : info.property || info.currency === 'AED' ? 'property' : 'home', owner: who, property: info.property, last4: info.last4, status: paidOff ? 'paid' : 'open', autopay: false });
+    done.push(`Bill of ${info.total != null ? money(info.total, info.currency) : 'unknown amount'}${info.due ? ', due ' + show(info.due) : ''}`);
+  }
+  if (info.kind === 'bank' && info.balance != null) {
+    const same = S.accounts.find(a => a.last4 && a.last4 === info.last4), newer = !same?.asOf || !info.to || info.to >= same.asOf;
+    if (newer) await save('accounts/' + (same?.id || slug(`${info.name} ${info.last4}`)), { bank: same?.bank || info.name || 'Bank', last4: info.last4, owner: same?.owner || who, currency: info.currency, balance: info.balance, asOf: info.to });
+    done.push(newer ? `Balance of ${money(info.balance, info.currency)}` : 'Older statement, so the balance was left as it is');
+  }
+  for (const f of info.deposits) if (f.principal != null) {
+    const same = S.deposits.find(d => f.last4 && d.last4 === f.last4);
+    await save('deposits/' + (same?.id || slug(`fd ${info.name} ${f.last4 || f.start || ''} ${f.principal}`)), { bank: same?.bank || info.name || 'Bank', last4: f.last4 || same?.last4 || '', owner: same?.owner || who, currency: info.currency, principal: f.principal, rate: f.rate, maturity: f.maturity, maturityAmount: f.maturityAmount, booked: f.start || same?.booked || null, lock: null });
+    done.push(`Deposit of ${money(f.principal, info.currency)}${f.maturity ? ', matures ' + show(f.maturity) : ''}`);
+  }
+  if (done.length) await save('statements/' + slug(`${info.name} ${info.last4} ${info.to || info.due || ''} ${file}`).slice(0, 90), { title: `${info.name} ${info.last4}`.trim() || file, file: mask(file), owner: who, kind: info.kind, currency: info.currency, from: info.from, to: info.to, added: today(), txns, partial });
+  return done;
+}
+
+const pick = () => { $('#file').value = ''; $('#file').click(); };
+$('#file').onchange = e => readFiles([...e.target.files]);
+async function readFiles(files) {
+  if (!files.length) return;
+  const list = el('div', {}), close = el('button.go', { disabled: true, onclick: shut }, 'Reading…');
+  sheet(files.length > 1 ? `Reading ${files.length} files` : 'Reading your file', list, el('div.act', {}, close));
+  const used = []; // passwords typed in this batch, kept only in memory
+  for (const file of files) {
+    const st = el('p.m', {}, 'Opening'), line = el('div', { style: 'padding:10px 0;border-bottom:1px solid var(--line)' }, el('b', { style: 'overflow-wrap:anywhere' }, file.name), st); list.append(line);
+    try {
+      let doc = null, skipped = false;
+      for (const pw of [undefined, ...used]) { try { doc = await readAny(file, pw); break; } catch (e) { if (!(e instanceof Locked)) throw e; } }
+      while (!doc && !skipped) {
+        st.textContent = 'This file has a password.';
+        const pw = await askPw(line);
+        if (pw == null) { skipped = true; break; }
+        try { doc = await readAny(file, pw); used.push(pw); } catch (e) { if (!(e instanceof Locked)) throw e; st.textContent = 'That password did not open it.'; }
+      }
+      if (skipped) { st.textContent = 'Skipped'; continue; }
+      st.textContent = 'Reading the details';
+      let info;
+      try { info = await understand(doc); } catch (e) { if (e?.code !== 'no_key') throw e; await queue(doc, file.name); st.textContent = QUEUED; continue; }
+      const { txns, partial } = await entries(doc, info, m => st.textContent = m);
+      const done = await store(info, file.name, txns, partial);
+      st.textContent = done.length ? done.join('. ') + (txns.length ? `. Entries saved: ${txns.length}.` : '.') + (partial ? ' Some pages could not be read.' : '') : 'No bill, balance or deposit was found in this file, so nothing was saved.';
+    } catch (e) { console.error(e?.code || e?.name || 'read failed'); st.textContent = why(e); st.className = 'late'; }
+  }
+  close.disabled = false; close.textContent = 'Done';
+}
+function askPw(line) {
+  return new Promise(ok => {
+    const i = el('input', { type: 'password', 'aria-label': 'Password for this file', autocomplete: 'off' });
+    const f = el('form', { onsubmit: e => { e.preventDefault(); if (!i.value) return; f.remove(); ok(i.value); } }, i, el('div.act', { style: 'margin-top:8px' }, el('button.go', { type: 'submit' }, 'Open'), el('button', { type: 'button', onclick: () => { f.remove(); ok(null); } }, 'Skip')));
+    line.append(f); i.focus();
+    dlg.addEventListener('close', () => ok(null), { once: true });
+  });
+}
+
+// ---------- unlocking statements that came by email ----------
+function unlockForm(group) {
+  const groups = {}; for (const x of locked()) (groups[x.lock.group] ||= []).push(x);
+  const names = Object.keys(groups).sort((a, b) => (b === group) - (a === group));
+  if (!names.length) { shut(); toast('Everything is unlocked'); return; }
+  sheet('Unlock documents', el('p.m', {}, 'Each file is opened on this device. Passwords are never saved or sent anywhere.'),
+    names.map((g, n) => {
+      const xs = groups[g], st = el('p.m', { role: 'status' }), i = el('input', { type: 'password', id: 'pw-' + n, autocomplete: 'off' }), btn = el('button.go', { type: 'submit' }, 'Unlock');
+      return el('form', { style: 'padding:14px 0;border-top:1px solid var(--line)', onsubmit: async e => {
+        e.preventDefault(); const pw = i.value; if (!pw) return; btn.disabled = true;
+        let ok = 0, bad = 0, wrong = 0, wait = 0, lastErr = '';
+        for (const [k, x] of xs.entries()) {
+          if (!x.lock) continue;
+          st.textContent = `Reading ${k + 1} of ${xs.length}`;
+          try {
+            const doc = await readPdf(await Store.file(x.lock.path), pw), old = x.lock.path, kind = x.biller ? 'bills/' : 'deposits/';
+            let info;
+            try { info = await understand(doc); } catch (e) {
+              if (e?.code !== 'no_key') throw e;
+              await queue(doc, x.lock.file, kind + x.id);
+              await save(kind + x.id, { lock: { ...x.lock, queued: true } });
+              x.lock = null; wait++; Store.dropFile(old); continue;
+            }
+            if (x.biller) {
+              if (info.total == null) throw new Error('no amount');
+              await save('bills/' + x.id, { amount: info.total, minDue: info.min, currency: info.currency, due: info.due || x.due || null, dueEstimated: !info.due && !!x.dueEstimated, lock: null, ...(info.total <= 0 ? { status: 'paid' } : {}) });
+            } else {
+              const f = info.deposits.find(d => d.last4 === x.last4 && d.principal != null) || (info.deposits.length === 1 ? info.deposits[0] : null);
+              if (f?.principal == null) throw new Error('no amount');
+              await save('deposits/' + x.id, { principal: f.principal, rate: f.rate, maturity: f.maturity, maturityAmount: f.maturityAmount, booked: f.start || x.booked || null, currency: info.currency, lock: null });
+            }
+            x.lock = null; ok++; Store.dropFile(old);
+          } catch (err) {
+            if (err instanceof Locked) { wrong++; if (!ok && !wait) break; continue; }
+            bad++; lastErr = err?.code || ''; console.error(lastErr || err?.message);
+            if (['rate_limited', 'no_credit', 'bad_key', 'offline', 'not_allowed'].includes(lastErr)) break;
+          }
+        }
+        btn.disabled = false;
+        st.textContent = wrong && !ok && !wait ? 'That password did not open it. Check it and try again.' : `${ok + wait} of ${xs.length} unlocked.` + (wait ? ' The details will be filled in at the next daily check.' : '') + (wrong ? ` ${wrong} use a different password.` : '') + (bad ? ' ' + why({ code: lastErr }) : '');
+        if (ok + wait === xs.length) { i.disabled = btn.disabled = true; i.value = ''; }
+      } }, el('b', {}, g), xs.length > 1 ? ` (${xs.length} documents)` : '', el('p.m', {}, xs[0].lock.hint || 'The password you normally use for this file.'),
+        el('label', { for: 'pw-' + n }, 'Password'), el('div', { style: 'display:flex;gap:10px;align-items:end' }, i, btn), st);
+    }), el('div.act', {}, el('button', { onclick: shut }, 'Close')));
+}
+
+// ---------- start ----------
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { history.replaceState(null, '', '#' + b.dataset.tab); go(b.dataset.tab); });
+addEventListener('hashchange', () => go(location.hash.slice(1)));
+$('#add').onclick = addMenu;
+addEventListener('visibilitychange', () => { if (!document.hidden && S.bills) Store.load().catch(() => {}); });
+function signIn(msg) {
+  document.body.classList.add('out');
+  const err = el('p.late', { role: 'alert' }, msg || ''), go = el('button.go', { type: 'submit' }, 'Sign in');
+  $('#main').replaceChildren(el('h1', {}, 'Sign in'), el('form', { style: 'max-width:380px', onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; err.textContent = '';
+    try { await Store.signIn($('#s-mail').value.trim(), $('#s-pw').value); await start(); }
+    catch (x) { err.textContent = x?.code === 'invalid_credentials' ? 'That email and password do not match.' : 'Could not sign in. Check your connection and try again.'; go.disabled = false; }
+  } }, el('label', {}, 'Email', el('input', { id: 's-mail', type: 'email', autocomplete: 'username', required: true })),
+    el('label', {}, 'Password', el('input', { id: 's-pw', type: 'password', autocomplete: 'current-password', required: true })), err, el('div.act', {}, go)));
+}
+async function start() {
+  if (!await Store.signedIn()) return signIn();
+  try {
+    if (!await Store.isMember()) { await Store.signOut(); return signIn('This account is not on the family list.'); }
+    document.body.classList.remove('out');
+    S.tab = views[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
+    Store.onChange = d => { Object.assign(S, d); render(); };
+    await Store.load();
+  } catch (e) {
+    console.error(e?.code || e?.message);
+    $('#main').replaceChildren(el('h1', {}, 'Your data did not load'), el('p', {}, 'Check your connection, then try again.'), el('button.go', { onclick: () => location.reload() }, 'Try again'));
+  }
+}
+start();
+}

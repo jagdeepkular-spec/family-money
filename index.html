@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Family money</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src https://dbmcghzmlpuwmtidfdxl.supabase.co; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com blob: data:; img-src 'self' blob: data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#eef1f3);--mute:light-dark(#5a6570,#a3adb6);--line:light-dark(#e2e6ea,#2b333a);--soft:light-dark(#f4f6f7,#1a2026);--sun:#ffd84a;--on:#101418;--red:light-dark(#b3261e,#ff9d94);--btn:light-dark(#101418,#eef1f3);--btnt:light-dark(#fff,#101418)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums;padding-bottom:88px}
+.wrap{max-width:1040px;margin:auto;padding:0 16px}
+header .wrap{display:flex;align-items:center;gap:16px;min-height:68px}
+header strong{font-size:20px;flex:1}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.1;margin:28px 0 18px}
+h2{font-size:20px;margin:36px 0 6px;line-height:1.25}
+p{margin:6px 0;max-width:68ch}small,.m{color:var(--mute);font-size:14px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:8px 16px;font-weight:600}
+button.go{background:var(--btn);color:var(--btnt);border-color:var(--btn)}
+button.t{border:0;background:none;padding:8px;text-decoration:underline;text-underline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+form button{flex:none}[hidden],.out nav,.out #add{display:none!important}
+:focus-visible{outline:3px solid #3b82d6;outline-offset:2px}
+nav{display:flex;gap:4px}
+nav button{border:0;background:none;color:var(--mute);padding:8px 14px}
+nav button[aria-current=page]{color:var(--ink);background:var(--soft)}
+@media(max-width:720px){nav{position:fixed;z-index:5;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom));justify-content:space-around}nav button{flex:1;padding:8px 4px;font-size:15px}}
+.hero{background:var(--sun);color:var(--on);border-radius:18px;padding:26px;margin-top:8px}
+.hero small{color:#3b3a2a}.hero .big{font-size:clamp(34px,8vw,58px);font-weight:700;line-height:1.05;margin:6px 0}
+.hero button{background:var(--on);color:#fff;border-color:var(--on)}.hero button.t{background:none;color:var(--on)}
+.sums{display:flex;flex-wrap:wrap;gap:16px 56px;margin:24px 0}
+.sums p{display:flex;flex-wrap:wrap;gap:2px 28px;margin:2px 0}.sums b{font-size:22px;line-height:1.3}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 18px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.row .n{display:block;border:0;background:none;padding:0;text-align:left;min-height:44px;font-weight:600;border-radius:4px}
+.row .n span{display:block;font-weight:400;font-size:14px;color:var(--mute)}
+.row .a{text-align:right;font-weight:700;white-space:nowrap}.row .a span{display:block;font-weight:400;font-size:14px;color:var(--mute)}
+.row .late,.late{color:var(--red)!important}
+.row>button:last-child{min-width:104px;padding:8px 12px;font-size:15px}
+@media(max-width:560px){.row{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:start;padding:12px 0 6px}.row .n{grid-row:span 2}.row>button:last-child{justify-self:end;min-width:0;border:0;background:none;padding:6px 0 6px 20px;text-decoration:underline;text-underline-offset:3px}}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}.chips button{border-radius:99px;font-size:15px}.chips [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.ask{background:var(--soft);border-radius:14px;padding:16px 18px;margin:22px 0;display:flex;flex-wrap:wrap;gap:12px;align-items:center}.ask div{flex:1 1 260px}
+.drop{border:2px dashed var(--mute);border-radius:16px;padding:32px 20px;text-align:center;margin:8px 0}.drop.on{background:var(--sun);color:var(--on)}.drop p{margin:6px auto}
+dialog{border:0;border-radius:18px;background:var(--bg);color:var(--ink);padding:24px;width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto}
+dialog::backdrop{background:#0009}dialog h2{margin-top:0}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 0}
+input,select,textarea{display:block;width:100%;min-height:46px;margin-top:4px;border:1px solid var(--mute);border-radius:10px;background:var(--bg);padding:9px 12px;font-size:16px;font-weight:400}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.ck{display:flex;gap:10px;align-items:center;min-height:44px}.ck input{width:22px;min-height:22px;margin:0}
+.act{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+a{color:inherit}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line)}td:last-child,th:last-child{text-align:right;white-space:nowrap;padding-right:0}
+#toast{position:fixed;z-index:20;left:50%;bottom:92px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 8px 8px 18px;border-radius:12px;display:flex;gap:10px;align-items:center;width:max-content;max-width:calc(100vw - 24px)}#toast[hidden]{display:none}#toast button{background:none;border:0;color:inherit;text-decoration:underline}
+</style></head><body class="out">
+<header><div class="wrap"><strong>Family money</strong>
+<nav aria-label="Main"><button data-tab="home">Home</button><button data-tab="bills">Bills</button><button data-tab="savings">Savings</button><button data-tab="documents">Documents</button></nav>
+<button class="go" id="add">Add</button></div></header>
+<main class="wrap" id="main"><h1>Opening your accounts…</h1></main>
+<dialog id="dlg" aria-labelledby="dt"></dialog>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="file" multiple hidden accept=".pdf,.csv,.txt,.xls,.xlsx,image/jpeg,image/png,image/webp">
+<script src="lib/supabase.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body></html>
