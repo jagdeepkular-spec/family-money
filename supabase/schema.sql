@@ -51,6 +51,8 @@ grant execute on function public.family_money_save(text, text, jsonb) to authent
 -- The app looks for the same item before saving. These stop a second copy even if two devices save at once.
 create unique index family_money_one_deposit on public.family_money_records (lower(split_part(data->>'bank', ' ', 1)), (data->>'last4'), coalesce(data->>'currency', 'INR'), (data->>'booked'), ((data->>'principal')::numeric))
   where kind = 'deposits' and data->>'last4' <> '' and data->>'booked' is not null and data->>'principal' is not null;
+create unique index family_money_one_deposit_no_start on public.family_money_records (lower(split_part(data->>'bank', ' ', 1)), (data->>'last4'), coalesce(data->>'currency', 'INR'), ((data->>'principal')::numeric))
+  where kind = 'deposits' and data->>'last4' <> '' and data->>'booked' is null and data->>'principal' is not null;
 create unique index family_money_one_bill on public.family_money_records (lower(data->>'biller'), coalesce(data->>'property', ''), coalesce(data->>'last4', ''), coalesce(data->>'currency', 'INR'), (data->>'due'), ((data->>'amount')::numeric))
   where kind = 'bills' and data->>'due' is not null and data->>'amount' is not null;
 create unique index family_money_one_account on public.family_money_records (lower(split_part(data->>'bank', ' ', 1)), (data->>'last4'), coalesce(data->>'currency', 'INR'))
