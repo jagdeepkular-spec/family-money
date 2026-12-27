@@ -29,7 +29,7 @@ function bankBadge(name) {
   return el('span.i.' + c, { 'aria-hidden': 'true' }, t);
 }
 
-const S = { bills: null, accounts: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', bank: 'all', sort: 'date', edit: null };
+const S = { bills: null, accounts: [], funds: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', bank: 'all', sort: 'date', edit: null };
 try { S.sort = localStorage.getItem('fm-sort') || 'date'; } catch {}
 const TYPES = { card: 'Credit card', property: 'Dubai property', home: 'Home and other' };
 // Every bill sits in exactly one tab: cards together, the rest by where they are paid
@@ -108,7 +108,7 @@ const views = {
       syncNote()];
   },
   savings() {
-    const all = [...S.deposits.filter(d => !d.closed), ...S.accounts], who = whoChips(all), banks = bankNames(all);
+    const all = [...S.deposits.filter(d => !d.closed), ...S.funds, ...S.accounts], who = whoChips(all), banks = bankNames(all);
     if (S.bank !== 'all' && !banks.has(S.bank)) S.bank = 'all';
     const f = x => (S.who === 'all' || x.owner === S.who) && (S.bank === 'all' || bankKey(x.bank) === S.bank) && !x.closed;
     const fd = S.deposits.filter(f).sort((a, b) => (a.maturity || '9' + (b.booked || '')).localeCompare(b.maturity || '9' + (a.booked || ''))).sort(SORTS[S.sort]?.[1]), ask = fd.filter(d => d.check), old = fd.filter(d => !d.check && matured(d)), now = fd.filter(d => !d.check && !matured(d));
@@ -118,6 +118,7 @@ const views = {
       now.length ? S.sort === 'bank' ? byBank(now, banks) : el('div.list', {}, now.map(fdRow)) : S.who !== 'all' || S.bank !== 'all' ? el('p.m', {}, 'None for this choice.') : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
       ask.length > 0 && [el('h2', {}, 'Are these still running?'), el('p.m', {}, 'Your email does not say for sure, so they are not in the totals above. Answer once and they move to the right place.'), el('div.list', {}, ask.map(fdRow))],
       old.length > 0 && [el('h2', {}, 'Past their maturity date'), el('p.m', {}, 'These are not in the totals above, because the papers here are for the earlier term. If the bank renewed one, upload its new advice. If it was paid out, tap It was closed.'), el('div.list', {}, old.map(fdRow))],
+      S.funds.some(f) && [el('h2', {}, 'Mutual funds'), el('div.list', {}, S.funds.filter(f).map(fundRow))],
       el('h2', {}, 'Bank accounts'),
       S.accounts.filter(f).length ? el('div.list', {}, S.accounts.filter(f).map(a => el('div.row', {}, bankBadge(a.bank),
         el('button.n', { onclick: () => acctForm(a) }, `${a.bank} ${a.last4 || ''}`, el('span', {}, a.owner || a.kind || 'Account')),
@@ -160,15 +161,21 @@ function billsView(tab) {
 for (const t of Object.keys(TABS)) views[t] = () => billsView(t);
 function savingsSums(f = () => true) {
   const fd = S.deposits.filter(d => f(d) && !d.closed && !d.check && !matured(d)), known = fd.filter(d => d.maturityAmount != null).length;
-  const all = [...sums('In fixed deposits', totals(fd, d => d.principal), 'teal'), ...sums(known < fd.length ? `At maturity, for the ${known} of ${fd.length} known so far` : 'At maturity', totals(fd, d => d.maturityAmount), 'leaf'), ...sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance), 'blue')];
+  const all = [...sums('In fixed deposits', totals(fd, d => d.principal), 'teal'), ...sums(known < fd.length ? `At maturity, for the ${known} of ${fd.length} known so far` : 'At maturity', totals(fd, d => d.maturityAmount), 'leaf'), ...sums('Invested in mutual funds', totals(S.funds.filter(f), x => x.principal), 'coral'), ...sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance), 'blue')];
   return all.length ? el('div.sums', {}, all) : null;
+}
+function fundRow(m) {
+  return el('div.row', {}, bankBadge(m.bank),
+    el('button.n', { onclick: () => fundForm(m) }, m.name || `${m.bank} mutual funds`, el('span', {}, [m.owner, m.name && m.bank, isDate(m.booked) && 'since ' + full(m.booked)].filter(Boolean).join(' · '))),
+    el('div.a', {}, m.principal != null ? money(m.principal, m.currency) : 'Not known', el('span', {}, m.value != null ? `worth ${money(m.value, m.currency)}${isDate(m.asOf) ? ' on ' + show(m.asOf) : ''}` : 'invested')),
+    el('button', { onclick: () => fundForm(m) }, 'Edit'));
 }
 const matured = d => isDate(d.maturity) && days(d.maturity) < 0;
 function fdRow(d) {
   const fact = (label, v, cls = '') => el('div', {}, el('dt', {}, label), el('dd' + cls, {}, v)), amount = n => n != null ? money(n, d.currency) : 'Not known';
   const done = !matured(d) && isDate(d.booked) && isDate(d.maturity) ? Math.min(100, Math.max(2, Math.round(100 * -days(d.booked) / Math.max(1, days(d.maturity) - days(d.booked))))) : null;
   return el('div.fd', {}, bankBadge(d.bank),
-    el('button.n', { onclick: () => fdForm(d) }, `${d.bank} deposit ${d.last4 || ''}`, el('span', {}, [d.owner, d.rate != null && d.rate + '% a year', d.onMaturity].filter(Boolean).join(' · '))),
+    el('button.n', { onclick: () => fdForm(d) }, `${d.bank} deposit ${d.last4 || ''}`, el('span', {}, [d.owner, rateOf(d) != null && (d.rate == null ? 'about ' : '') + rateOf(d) + '% a year', d.onMaturity].filter(Boolean).join(' · '))),
     d.lock?.queued ? el('span.m', {}, 'Being read') : d.lock ? el('button', { onclick: () => unlockForm(d.lock.group) }, 'Unlock') : el('button', { onclick: () => fdForm(d) }, 'Edit'),
     el('dl', {}, fact('Deposited', amount(d.principal)), fact('Started', full(d.booked)), fact(matured(d) ? 'Matured' : 'Matures', full(d.maturity), matured(d) ? '.late' : ''), fact('Maturity amount', amount(d.maturityAmount))),
     done != null && el('div.term', {}, el('div.bar', { 'aria-hidden': 'true' }, el('i', { style: `width:${done}%` })), el('span', {}, days(d.maturity) === 0 ? 'Matures today' : `Matures ${when(d.maturity)}`)),
@@ -184,7 +191,7 @@ function bankNames(list) {
   return m;
 }
 const SORTS = { date: ['Maturing soonest'], bank: ['Bank', (a, b) => bankKey(a.bank).localeCompare(bankKey(b.bank))],
-  amount: ['Largest amount', (a, b) => (a.currency || 'INR').localeCompare(b.currency || 'INR') * -1 || (b.principal ?? -1) - (a.principal ?? -1)], rate: ['Highest interest', (a, b) => (b.rate ?? -1) - (a.rate ?? -1)] };
+  amount: ['Largest amount', (a, b) => (a.currency || 'INR').localeCompare(b.currency || 'INR') * -1 || (b.principal ?? -1) - (a.principal ?? -1)], rate: ['Highest interest', (a, b) => (rateOf(b) ?? -1) - (rateOf(a) ?? -1)] };
 function sortBox() {
   const s = el('select', { onchange: () => { S.sort = s.value; try { localStorage.setItem('fm-sort', s.value); } catch {} render(); $('.sort select')?.focus(); } }, Object.entries(SORTS).map(([k, [t]]) => el('option', { value: k }, t)));
   s.value = SORTS[S.sort] ? S.sort : 'date';
@@ -267,6 +274,17 @@ function findDeposit(n, skip) {
   }) || list.find(d => (!n.last4 || !d.last4) && !clash(d.owner, n.owner) && n.principal != null && d.principal === n.principal && n.booked && d.booked === n.booked && (d.maturity || null) === (n.maturity || null));
 }
 const findAccount = (n, skip) => S.accounts.find(a => a.id !== skip && n.last4 && a.last4 === n.last4 && sameCur(a, n) && sameBank(a.bank, n.bank));
+const findFund = n => S.funds.find(m => sameCur(m, n) && sameBank(m.bank, n.bank) && !clash(m.owner, n.owner) && !clash(m.name, n.name) && m.principal === n.principal && (!m.booked || !n.booked || m.booked === n.booked));
+// When the papers show no interest rate, it is worked out from the amounts and dates. Banks in India add
+// interest every three months, and simple interest under six months. Rates come in steps of 0.05.
+const workedRate = d => {
+  const p = d.principal, m = d.maturityAmount, days = (Date.parse(d.maturity) - Date.parse(d.booked)) / 864e5, y = days / 365.25;
+  if (!(p > 0 && m > p && days >= 7)) return null;
+  const inr = (d.currency || 'INR') === 'INR', k = inr ? 4 : 1, simple = inr ? days < 180 : days <= 366;
+  const rate = Math.round((simple ? (m / p - 1) / y : k * ((m / p) ** (1 / (k * y)) - 1)) * 2000) / 20;
+  return rate > 0 && rate <= 15 ? rate : null;
+};
+const rateOf = d => d.rate ?? workedRate(d);
 const term = d => ({ principal: d.principal, rate: d.rate ?? null, booked: d.booked ?? null, maturity: d.maturity ?? null, maturityAmount: d.maturityAmount ?? null });
 // What to change on a known deposit: an older advice changes nothing, and a renewal keeps the earlier term.
 function newTerm(d, n) {
@@ -349,7 +367,7 @@ function fdForm(d = {}) {
   sheet(d.id ? `${d.bank} deposit ${d.last4 || ''}` : 'Add a fixed deposit', mail,
     el('div.two', {}, field('Bank', 'f-bank', d.bank), field('Last 4 digits', 'f-l4', d.last4, { maxlength: 4, inputmode: 'numeric' })),
     el('div.two', {}, field('Deposit amount', 'f-amount', d.principal, amt), curSel(d.currency)),
-    el('div.two', {}, field('Interest rate %', 'f-rate', d.rate, amt), field('Amount at maturity', 'f-mat', d.maturityAmount, amt)),
+    el('div.two', {}, field('Interest rate %', 'f-rate', d.rate, { ...amt, placeholder: d.rate == null && workedRate(d) ? `about ${workedRate(d)}` : 'worked out if empty' }), field('Amount at maturity', 'f-mat', d.maturityAmount, amt)),
     el('div.two', {}, field('Opened', 'f-start', d.booked, { type: 'date' }), field('Matures', 'f-due', d.maturity, { type: 'date' })),
     field('Family member', 'f-owner', d.owner), box,
     d.past?.length > 0 && el('p.m', {}, 'Earlier terms: ' + d.past.map(t => `${money(t.principal, d.currency)} from ${full(t.booked)} to ${full(t.maturity)}`).join('; ')),
@@ -373,11 +391,25 @@ function acctForm(a = {}) {
       await put(a.id || newId('acct'), n);
     }, a.id && 'accounts/' + a.id));
 }
+function fundForm(m = {}) {
+  S.edit = { kind: 'fund', id: m.id }; const box = el('div', {});
+  sheet(m.id ? m.name || `${m.bank} mutual funds` : 'Add a mutual fund',
+    el('div.two', {}, field('Bank or company', 'f-bank', m.bank), field('Fund name', 'f-name', m.name, { placeholder: 'if you know it' })),
+    el('div.two', {}, field('Amount invested', 'f-amount', m.principal, amt), curSel(m.currency)),
+    el('div.two', {}, field('Invested on', 'f-start', m.booked, { type: 'date' }), field('Family member', 'f-owner', m.owner)),
+    el('div.two', {}, field('Worth now', 'f-value', m.value, amt), field('Worth on', 'f-due', m.asOf, { type: 'date' })),
+    box, actions(async () => {
+      const value = num(val('f-value')), n = { bank: val('f-bank') || 'Bank', name: val('f-name'), principal: num(val('f-amount')), currency: val('f-cur'), booked: val('f-start') || null, owner: val('f-owner'), value, asOf: value == null ? null : val('f-due') || today() };
+      const put = async (id, data) => { await save('funds/' + id, data); shut(); toast('Mutual fund saved'); }, same = !m.id && findFund(n);
+      if (same) return askSame(box, same.name || `${same.bank} mutual funds`, () => put(same.id, given(n)), null);
+      await put(m.id || newId('fund'), n);
+    }, m.id && 'funds/' + m.id));
+}
 function addMenu() {
   sheet('Add', el('p', {}, 'Upload a statement, deposit advice or bill and the details are filled in for you.'),
     el('div.act', {}, el('button.go', { onclick: () => { shut(); pick(); } }, 'Upload files')),
     el('p.m', { style: 'margin-top:22px' }, 'Or type it in'),
-    el('div.act', { style: 'margin-top:6px' }, el('button', { onclick: () => billForm(NEW[S.tab]) }, 'Bill'), el('button', { onclick: () => fdForm() }, 'Fixed deposit'), el('button', { onclick: () => acctForm() }, 'Bank account')),
+    el('div.act', { style: 'margin-top:6px' }, el('button', { onclick: () => billForm(NEW[S.tab]) }, 'Bill'), el('button', { onclick: () => fdForm() }, 'Fixed deposit'), el('button', { onclick: () => fundForm() }, 'Mutual fund'), el('button', { onclick: () => acctForm() }, 'Bank account')),
     el('div.act', {}, el('button.t', { onclick: shut }, 'Close'), el('button.t', { onclick: async () => { shut(); await Store.signOut(); location.reload(); } }, 'Sign out')));
 }
 function docView(d) {
@@ -515,7 +547,7 @@ function checkForm(info, save) {
   const get = {}, one = (label, key, v, a) => { const i = el('input', { value: v ?? '', autocomplete: 'off', ...a }); get[key] = () => i.value.trim(); return el('label', {}, label, i); };
   const pickOne = (label, key, v, opts, change) => { const s = el('select', { onchange: change || null }, opts.map(([k, t]) => el('option', { value: k }, t))); s.value = v; get[key] = () => s.value; return el('label', {}, label, s); };
   const date = { type: 'date' }, l4 = { inputmode: 'numeric', maxlength: 4 };
-  const who = [...new Set([...S.bills, ...S.deposits, ...S.accounts].map(x => x.owner).filter(Boolean))].sort(), listId = 'who-' + Math.random().toString(36).slice(2), family = { list: listId };
+  const who = [...new Set([...S.bills, ...S.deposits, ...S.funds, ...S.accounts].map(x => x.owner).filter(Boolean))].sort(), listId = 'who-' + Math.random().toString(36).slice(2), family = { list: listId };
   let fds = [];
   const draw = () => {
     const k = info.kind; fds = [];
@@ -526,7 +558,7 @@ function checkForm(info, save) {
         ...(info.lacks ? [el('p.m', {}, `This file does not show ${info.lacks}. Please add what you know.`)] : []), ...ds.map((d, n) => {
           const g = {}, f = (label, key, v, a) => { const i = el('input', { value: v ?? '', autocomplete: 'off', ...a }); g[key] = () => i.value.trim(); return el('label', {}, label, i); };
           const keep = ds.length > 1 && el('label.ck', {}, el('input', { type: 'checkbox', checked: true, onchange: e => { g.on = () => e.target.checked; } }), `Deposit ${n + 1} of ${ds.length}`); g.on = () => true; fds.push([g, d]);
-          return el('div.dep', {}, keep, el('div.two', {}, f('Last 4 numbers', 'last4', d.last4, l4), f('Deposit amount', 'principal', d.principal, { ...amt, required: true }), f('Start date', 'start', d.start, date), f('Maturity date', 'maturity', d.maturity, date), f('Maturity amount', 'maturityAmount', d.maturityAmount, amt), f('Interest % a year', 'rate', d.rate, amt)));
+          return el('div.dep', {}, keep, el('div.two', {}, f('Last 4 numbers', 'last4', d.last4, l4), f('Deposit amount', 'principal', d.principal, { ...amt, required: true }), f('Start date', 'start', d.start, date), f('Maturity date', 'maturity', d.maturity, date), f('Maturity amount', 'maturityAmount', d.maturityAmount, amt), f('Interest % a year', 'rate', d.rate, { ...amt, placeholder: 'worked out if empty' })));
         }));
     } else if (k === 'bank') box.replaceChildren(el('div.two', {}, one('Bank', 'name', info.name, { required: true }), one('Last 4 numbers', 'last4', info.last4, { ...l4, required: true }), one('Balance', 'balance', info.balance, { ...amt, required: true }), cur, one('Balance on', 'to', info.to, date), one('Name on it', 'owner', info.owner)));
     else {
@@ -825,7 +857,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '15';
+const VERSION = '16';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

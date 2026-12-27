@@ -50,7 +50,7 @@ function iciciCompany(t) {
   const rows = [...flat.matchAll(/X{4,}(\d{4}) ((?:(?!X{4,}\d{4}).)+?) [A-Z] ([A-Z]{3}) \3 ([\d,.]+) \3 ([\d,.]+) \3 [\d,.]+/g)];
   if (!rows.length) return null;
   const deposits = rows.map(m => ({ last4: m[1], owner: m[2].trim(), principal: n(m[4]), maturityAmount: n(m[5]), maturity: null, rate: null, start: null }));
-  return { info: { ...none, kind: 'deposit', name: 'ICICI', owner: deposits[0].owner, currency: rows[0][3], last4: deposits[0].last4, deposits, lacks: 'the dates or the interest rate', ...(all > rows.length ? { short: { read: rows.length, rows: all, sum: 0, total: null } } : {}) } };
+  return { info: { ...none, kind: 'deposit', name: 'ICICI', owner: deposits[0].owner, currency: rows[0][3], last4: deposits[0].last4, deposits, lacks: 'the start and maturity dates', ...(all > rows.length ? { short: { read: rows.length, rows: all, sum: 0, total: null } } : {}) } };
 }
 
 // ICICI Bank "FD account summary". It names the bank only in a picture, and shows neither the holder nor the start date.

@@ -12,7 +12,7 @@ revoke all on public.family_money_members from anon, authenticated;
 
 -- One row per bill, deposit, bank account, statement, or document waiting to be read.
 create table public.family_money_records (
-  kind text not null check (kind in ('bills','deposits','accounts','statements','inbox','meta','removed')),
+  kind text not null check (kind in ('bills','deposits','accounts','funds','statements','inbox','meta','removed')),
   id text not null check (length(id) between 1 and 120),
   data jsonb not null check (jsonb_typeof(data) = 'object'),
   updated_at timestamptz not null default now(),
@@ -57,6 +57,8 @@ create unique index family_money_one_bill on public.family_money_records (lower(
   where kind = 'bills' and data->>'due' is not null and data->>'amount' is not null;
 create unique index family_money_one_account on public.family_money_records (lower(split_part(data->>'bank', ' ', 1)), (data->>'last4'), coalesce(data->>'currency', 'INR'))
   where kind = 'accounts' and data->>'last4' <> '';
+create unique index if not exists family_money_one_fund on public.family_money_records (lower(split_part(data->>'bank',' ',1)), lower(coalesce(data->>'owner','')), lower(coalesce(data->>'name','')), coalesce(data->>'currency','INR'), ((data->>'principal')::numeric), coalesce(data->>'booked',''))
+  where kind = 'funds' and data->>'principal' is not null;
 
 -- Private folder for statements that are still password protected.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
