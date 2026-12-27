@@ -13,7 +13,7 @@ const el = (t, a, ...kids) => {
   return e;
 };
 
-// Small line icons and coloured badges, so each kind of thing is easy to spot
+// Small line icons, so each kind of thing is easy to spot
 const ICONS = {
   card: 'M3 6h18v12H3zM3 10h18M6 15h4', property: 'M5 21V4h9v17M14 9h5v12M3 21h18M8 8h3M8 12h3M8 16h3', home: 'M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6',
   doc: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6'
@@ -22,12 +22,9 @@ function icon(name) {
   const N = 'http://www.w3.org/2000/svg', s = document.createElementNS(N, 'svg'), p = document.createElementNS(N, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name] || ICONS.doc); s.append(p); return s;
 }
-const badge = kind => el('span.i.' + (ICONS[kind] ? kind : 'doc'), {}, icon(kind));
-const BANKS = { hdfc: ['HD', 'b1'], icici: ['IC', 'b2'], indusind: ['II', 'b3'], axis: ['AX', 'b4'], hsbc: ['HS', 'b5'] };
-function bankBadge(name) {
-  const [t, c] = BANKS[(name || '').toLowerCase().split(' ')[0]] || [(name || '?').slice(0, 2).toUpperCase(), 'b0'];
-  return el('span.i.' + c, { 'aria-hidden': 'true' }, t);
-}
+const badge = kind => el('span.i', {}, icon(kind));
+const BANKS = { hdfc: 'HD', icici: 'IC', indusind: 'II', axis: 'AX', hsbc: 'HS' };
+const bankBadge = name => el('span.i', { 'aria-hidden': 'true' }, BANKS[(name || '').toLowerCase().split(' ')[0]] || (name || '?').slice(0, 2).toUpperCase());
 
 const S = { bills: null, accounts: [], funds: [], proposals: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', bank: 'all', sort: 'date', edit: null };
 try { S.sort = localStorage.getItem('fm-sort') || 'date'; } catch {}
@@ -69,15 +66,15 @@ function billRow(b) {
   const isPaid = b.status === 'paid', od = !isPaid && isDate(b.due) && days(b.due) < 0 && !b.autopay;
   const sub = [b.owner, b.property, b.autopay && !isPaid && 'Pays automatically'].filter(Boolean).join(' · ') || TYPES[b.type];
   const dueTxt = isPaid ? 'Paid' + (b.paidOn ? ' ' + show(b.paidOn) : '') : isDate(b.due) ? `${b.dueEstimated ? 'About ' : ''}${show(b.due)}, ${when(b.due)}` : 'No date yet';
-  const n = isDate(b.due) ? days(b.due) : null, pill = isPaid ? '.ok' : od ? '.bad' : n == null || n < 0 ? '' : n <= 3 ? '.bad' : n <= 14 ? '.soon' : '.calm';
+  const n = isDate(b.due) ? days(b.due) : null, tone = isPaid ? '.ok' : od ? '.bad' : n != null && n >= 0 && n <= 3 ? '.soon' : '';
   return el('div.row', {}, badge(b.type),
     el('button.n', { onclick: () => billForm(b) }, b.biller, el('span', {}, sub)),
-    el('div.a', {}, b.amount != null ? money(b.amount, b.currency) : 'Amount needed', el('span.pill' + pill, {}, dueTxt)),
+    el('div.a', {}, el('b', {}, b.amount != null ? money(b.amount, b.currency) : 'Amount needed'), el('span' + tone, {}, dueTxt)),
     b.lock?.queued && !isPaid ? el('span.m', {}, 'Being read') : b.lock && !isPaid ? el('button', { onclick: () => unlockForm(b.lock.group) }, 'Unlock')
       : el('button', { onclick: () => pay(b, !isPaid) }, isPaid ? 'Undo' : 'Mark paid'));
 }
 const section = (title, list, note) => list.length ? [el('h2', {}, title), note && el('p.m', {}, note), el('div.list', {}, list.map(billRow))] : [];
-const sums = (label, pairs, cls) => pairs.length ? [el('div.' + cls, {}, el('small', {}, label), el('p', {}, pairs.map(([c, n]) => el('b', {}, money(n, c)))))] : [];
+const sums = (label, pairs) => pairs.length ? [el('div', {}, el('small', {}, label), el('p', {}, pairs.map(([c, n]) => el('b', {}, money(n, c)))))] : [];
 
 function unlockAsk() {
   const n = locked().length;
@@ -92,16 +89,20 @@ const views = {
     const month = [...od, ...up.filter(b => days(b.due) <= 30)];
     const unknown = month.filter(b => b.amount == null).length;
     const nodate = open().filter(b => !isDate(b.due));
+    const total = month.length > 0 && sums('Due in the next 30 days', totals(month, b => b.amount));
     return [
+      el('div.top', {}, el('h1', {}, 'Home'), el('span.m', {}, new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))),
       confirmAsk(),
-      next ? el('section.hero', {}, el('small', {}, od.length ? 'Check this first' : 'Next bill to pay'),
-        el('div.big', {}, next.amount != null ? money(next.amount, next.currency) : next.biller),
-        el('p', {}, `${next.amount != null ? next.biller + (next.property ? ', ' + next.property : '') : 'Amount needed'}. ${next.dueEstimated ? 'Due about' : 'Due'} ${show(next.due)}, ${when(next.due)}.`),
-        el('div.act', {}, next.lock && !next.lock.queued ? el('button', { onclick: () => unlockForm(next.lock.group) }, 'Unlock amount') : el('button', { onclick: () => pay(next, true) }, 'Mark paid'),
-          el('button.t', { onclick: () => billForm(next) }, 'Details')))
-        : el('section.hero', {}, el('div.big', {}, 'Nothing due'), el('p', {}, 'New bills appear here when they reach your email or you add them.')),
-      month.length > 0 && el('div.sums', {}, sums('Due in the next 30 days', totals(month, b => b.amount), 'coral')),
-      unknown > 0 && el('p.m', {}, `${unknown} more ${unknown === 1 ? 'bill is' : 'bills are'} due with no amount yet, so the real total is higher.`),
+      el('div.panel' + (total?.length ? '.pair' : ''), {},
+        next ? el('section.hero', {}, el('small', {}, od.length ? 'Check this first' : 'Next bill to pay'),
+          el('div.big', {}, next.amount != null ? money(next.amount, next.currency) : next.biller),
+          el('p', {}, next.amount != null ? next.biller + (next.property ? ', ' + next.property : '') : 'Amount needed'),
+          el('p' + (days(next.due) < 0 ? '.late' : days(next.due) <= 3 ? '.warn' : '.m'), {}, `${next.dueEstimated ? 'Due about' : 'Due'} ${show(next.due)}, ${when(next.due)}`),
+          el('div.act', {}, next.lock && !next.lock.queued ? el('button.go', { onclick: () => unlockForm(next.lock.group) }, 'Unlock amount') : el('button.go', { onclick: () => pay(next, true) }, 'Mark paid'),
+            el('button', { onclick: () => billForm(next) }, 'Details')))
+          : el('section.hero', {}, el('div.big', {}, 'Nothing due'), el('p.m', {}, 'New bills appear here when they reach your email or you add them.')),
+        total?.length > 0 && el('div.sums', {}, total, unknown > 0 && el('p.m', {}, `${unknown} more ${unknown === 1 ? 'bill has' : 'bills have'} no amount yet, so the real total is higher.`))),
+      unknown > 0 && !total?.length && el('p.m', {}, `${unknown} ${unknown === 1 ? 'bill is' : 'bills are'} due with no amount yet.`),
       unlockAsk() || (!vault.names().length && passwordsAsk()),
       ...section('Coming up', [...od, ...up].filter(b => b !== next).slice(0, 6)),
       ...section('Needs a look', nodate),
@@ -116,14 +117,14 @@ const views = {
     return [el('h1', {}, 'Savings'), savingsSums(f), who,
       banks.size > 1 && chips('bank', [['all', 'All banks'], ...[...banks].sort((a, b) => a[1].localeCompare(b[1]))]), unlockAsk(),
       el('div.head', {}, el('h2', {}, 'Fixed deposits'), fd.length > 1 && sortBox()),
-      now.length ? S.sort === 'bank' ? byBank(now, banks) : el('div.list', {}, now.map(fdRow)) : S.who !== 'all' || S.bank !== 'all' ? el('p.m', {}, 'None for this choice.') : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
-      ask.length > 0 && [el('h2', {}, 'Are these still running?'), el('p.m', {}, 'Your email does not say for sure, so they are not in the totals above. Answer once and they move to the right place.'), el('div.list', {}, ask.map(fdRow))],
-      old.length > 0 && [el('h2', {}, 'Past their maturity date'), el('p.m', {}, 'These are not in the totals above, because the papers here are for the earlier term. If the bank renewed one, upload its new advice. If it was paid out, tap It was closed.'), el('div.list', {}, old.map(fdRow))],
+      now.length ? S.sort === 'bank' ? byBank(now, banks) : fdList(now) : S.who !== 'all' || S.bank !== 'all' ? el('p.m', {}, 'None for this choice.') : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
+      ask.length > 0 && [el('h2', {}, 'Are these still running?'), el('p.m', {}, 'Your email does not say for sure, so they are not in the totals above. Answer once and they move to the right place.'), fdList(ask)],
+      old.length > 0 && [el('h2', {}, 'Past their maturity date'), el('p.m', {}, 'These are not in the totals above, because the papers here are for the earlier term. If the bank renewed one, upload its new advice. If it was paid out, tap It was closed.'), fdList(old)],
       S.funds.some(f) && [el('h2', {}, 'Mutual funds'), el('div.list', {}, S.funds.filter(f).map(fundRow))],
       el('h2', {}, 'Bank accounts'),
       S.accounts.filter(f).length ? el('div.list', {}, S.accounts.filter(f).map(a => el('div.row', {}, bankBadge(a.bank),
         el('button.n', { onclick: () => acctForm(a) }, `${a.bank} ${a.last4 || ''}`, el('span', {}, a.owner || a.kind || 'Account')),
-        el('div.a', {}, a.balance != null ? money(a.balance, a.currency) : 'No balance', el('span', {}, a.asOf ? 'on ' + show(a.asOf) : '')),
+        el('div.a', {}, el('b', {}, a.balance != null ? money(a.balance, a.currency) : 'No balance'), el('span', {}, a.asOf ? 'on ' + show(a.asOf) : '')),
         el('button', { onclick: () => acctForm(a) }, 'Edit'))))
         : el('div.ask', {}, el('div', {}, el('b', {}, 'No bank accounts yet'), el('p.m', {}, 'Upload the latest statement for each account. The balance and transactions are read for you.')), el('button.go', { onclick: pick }, 'Upload statement'))];
   },
@@ -141,7 +142,7 @@ const views = {
       S.inbox.length > 0 && el('div.list', {}, S.inbox.map(d => el('div.row', {}, badge('doc'), el('div.n', {}, d.file, el('span', {}, 'Read at the next daily check')), el('span'), el('button', { onclick: guard(() => Store.remove('inbox/' + d.id)) }, 'Remove')))),
       list.length > 0 && el('h2', {}, 'Read so far'),
       list.length > 0 && el('div.list', {}, list.map(d => el('div.row', {}, badge('doc'), el('button.n', { onclick: () => docView(d) }, d.title || d.file, el('span', {}, [d.owner, d.from && d.to && `${show(d.from)} to ${show(d.to)}`].filter(Boolean).join(' · ') || d.file)),
-        el('div.a', {}, (d.txns || []).length ? `${d.txns.length} ${d.txns.length === 1 ? 'entry' : 'entries'}` : '', el('span', {}, 'added ' + show(d.added))), el('button', { onclick: () => docView(d) }, 'View'))))];
+        el('div.a', {}, el('b', {}, (d.txns || []).length ? `${d.txns.length} ${d.txns.length === 1 ? 'entry' : 'entries'}` : ''), el('span', {}, 'added ' + show(d.added))), el('button', { onclick: () => docView(d) }, 'View'))))];
   }
 };
 function billsView(tab) {
@@ -155,31 +156,32 @@ function billsView(tab) {
     ...section('No due date yet', open().filter(b => f(b) && !isDate(b.due))),
     ...section('Should have been paid automatically', auto),
     ...section('Paid', paid.slice(0, 40))];
-  return [el('h1', {}, TABS[tab]), owed.some(b => b.amount != null) && el('div.sums', {}, sums('Still to pay', totals(owed, b => b.amount), { cards: 'blue', dubai: 'coral', canada: 'leaf' }[tab] || 'teal')),
+  return [el('h1', {}, TABS[tab]), owed.some(b => b.amount != null) && el('div.sums', {}, sums('Still to pay', totals(owed, b => b.amount))),
     unknown > 0 && el('p.m', {}, `${unknown} ${unknown === 1 ? 'bill has' : 'bills have'} no amount yet, so the real total is higher.`),
     who, ...(body.length ? body : [el('p', {}, 'No bills here yet.')]), syncNote()];
 }
 for (const t of Object.keys(TABS)) views[t] = () => billsView(t);
 function savingsSums(f = () => true) {
   const fd = S.deposits.filter(d => f(d) && !d.closed && !d.check && !matured(d)), known = fd.filter(d => d.maturityAmount != null).length;
-  const all = [...sums('In fixed deposits', totals(fd, d => d.principal), 'teal'), ...sums(known < fd.length ? `At maturity, for the ${known} of ${fd.length} known so far` : 'At maturity', totals(fd, d => d.maturityAmount), 'leaf'), ...sums('Invested in mutual funds', totals(S.funds.filter(f), x => x.principal), 'coral'), ...sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance), 'blue')];
+  const all = [...sums('In fixed deposits', totals(fd, d => d.principal)), ...sums(known < fd.length ? `At maturity, for the ${known} of ${fd.length} known so far` : 'At maturity', totals(fd, d => d.maturityAmount)), ...sums('Invested in mutual funds', totals(S.funds.filter(f), x => x.principal)), ...sums('In bank accounts', totals(S.accounts.filter(f), x => x.balance))];
   return all.length ? el('div.sums', {}, all) : null;
 }
 function fundRow(m) {
   return el('div.row', {}, bankBadge(m.bank),
     el('button.n', { onclick: () => fundForm(m) }, m.name || `${m.bank} mutual funds`, el('span', {}, [m.owner, m.name && m.bank, isDate(m.booked) && 'since ' + full(m.booked)].filter(Boolean).join(' · '))),
-    el('div.a', {}, m.principal != null ? money(m.principal, m.currency) : 'Not known', el('span', {}, m.value != null ? `worth ${money(m.value, m.currency)}${isDate(m.asOf) ? ' on ' + show(m.asOf) : ''}` : 'invested')),
+    el('div.a', {}, el('b', {}, m.principal != null ? money(m.principal, m.currency) : 'Not known'), el('span', {}, m.value != null ? `worth ${money(m.value, m.currency)}${isDate(m.asOf) ? ' on ' + show(m.asOf) : ''}` : 'invested')),
     el('button', { onclick: () => fundForm(m) }, 'Edit'));
 }
 const matured = d => isDate(d.maturity) && days(d.maturity) < 0;
+const fdList = list => el('div.list.table', {}, el('div.fdh', { 'aria-hidden': 'true' }, ['', 'Deposit', 'Deposited', 'Started', 'Matures', 'Maturity amount', ''].map((t, i) => el('span' + (i === 2 || i === 5 ? '.r' : ''), {}, t))), list.map(fdRow));
 function fdRow(d) {
-  const fact = (label, v, cls = '') => el('div', {}, el('dt', {}, label), el('dd' + cls, {}, v)), amount = n => n != null ? money(n, d.currency) : 'Not known';
+  const fact = (k, label, v, cls = '') => el('div.' + k, {}, el('dt', {}, label), el('dd' + cls, {}, v)), amount = n => n != null ? money(n, d.currency) : 'Not known';
   const done = !matured(d) && isDate(d.booked) && isDate(d.maturity) ? Math.min(100, Math.max(2, Math.round(100 * -days(d.booked) / Math.max(1, days(d.maturity) - days(d.booked))))) : null;
   return el('div.fd', {}, bankBadge(d.bank),
     el('button.n', { onclick: () => fdForm(d) }, `${d.bank} deposit ${d.last4 || ''}`, el('span', {}, [d.owner, rateOf(d) != null && (d.rate == null ? 'about ' : '') + rateOf(d) + '% a year', d.onMaturity].filter(Boolean).join(' · '))),
-    d.lock?.queued ? el('span.m', {}, 'Being read') : d.lock ? el('button', { onclick: () => unlockForm(d.lock.group) }, 'Unlock') : el('button', { onclick: () => fdForm(d) }, 'Edit'),
-    el('dl', {}, fact('Deposited', amount(d.principal)), fact('Started', full(d.booked)), fact(matured(d) ? 'Matured' : 'Matures', full(d.maturity), matured(d) ? '.late' : ''), fact('Maturity amount', amount(d.maturityAmount))),
-    done != null && el('div.term', {}, el('div.bar', { 'aria-hidden': 'true' }, el('i', { style: `width:${done}%` })), el('span', {}, days(d.maturity) === 0 ? 'Matures today' : `Matures ${when(d.maturity)}`)),
+    d.lock?.queued ? el('span.m', {}, 'Being read') : d.lock ? el('button.edit', { onclick: () => unlockForm(d.lock.group) }, 'Unlock') : el('button.edit', { onclick: () => fdForm(d) }, 'Edit'),
+    el('dl', {}, fact('principal', 'Deposited', amount(d.principal)), fact('began', 'Started', full(d.booked)), fact('ends', matured(d) ? 'Matured' : 'Matures', full(d.maturity), matured(d) ? '.late' : ''), fact('end', 'Maturity amount', amount(d.maturityAmount))),
+    done != null && el('div.term', {}, el('div.bar', { 'aria-hidden': 'true' }, el('i', { style: `width:${done}%` })), el('span', {}, days(d.maturity) === 0 ? 'Matures today' : days(d.maturity) === 1 ? '1 day left' : `${days(d.maturity)} days left`)),
     (d.check || matured(d)) && el('div.sure', {}, d.check && el('p', {}, d.check), d.check && el('button.go', { onclick: () => settle(d, { check: null }, 'is in your totals now') }, 'Still running'),
       el('button', { onclick: () => settle(d, { closed: true, check: null }, 'marked as closed') }, 'It was closed')));
 }
@@ -201,7 +203,7 @@ function sortBox() {
 function byBank(list, banks) {
   return [...new Set(list.map(d => bankKey(d.bank)))].map(k => {
     const mine = list.filter(d => bankKey(d.bank) === k);
-    return [el('h3', {}, banks.get(k), el('span.m', {}, `${mine.length} ${mine.length === 1 ? 'deposit' : 'deposits'}, ${totals(mine, d => d.principal).map(([c, n]) => money(n, c)).join(' and ')}`)), el('div.list', {}, mine.map(fdRow))];
+    return [el('h3', {}, banks.get(k), el('span.m', {}, `${mine.length} ${mine.length === 1 ? 'deposit' : 'deposits'}, ${totals(mine, d => d.principal).map(([c, n]) => money(n, c)).join(' and ')}`)), fdList(mine)];
   });
 }
 function whoChips(list) {
@@ -903,7 +905,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '19';
+const VERSION = '20';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();
