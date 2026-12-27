@@ -401,13 +401,15 @@ async function readPdf(bytes, password) {
   const lib = await pdfjs(); let doc;
   try { doc = await lib.getDocument({ data: bytes.slice(), password, isEvalSupported: false }).promise; }
   catch (e) { if (e?.name === 'PasswordException') throw new Locked(); throw e; }
-  let text = '';
+  let text = '', tight = '';
   for (let p = 1; p <= doc.numPages; p++) {
     const items = (await (await doc.getPage(p)).getTextContent()).items, lines = [];
-    for (const i of items) { if (!i.str?.trim()) continue; const y = Math.round(i.transform[5] / 3); (lines[lines.length - 1]?.y === y ? lines[lines.length - 1] : (lines.push({ y, s: [] }), lines[lines.length - 1])).s.push(i.str); }
-    text += lines.map(l => l.s.join('  ')).join('\n') + '\n\n';
+    for (const i of items) { if (!i.str?.trim()) continue; const y = Math.round(i.transform[5] / 3); (lines[lines.length - 1]?.y === y ? lines[lines.length - 1] : (lines.push({ y, s: [] }), lines[lines.length - 1])).s.push(i); }
+    text += lines.map(l => l.s.map(i => i.str).join('  ')).join('\n') + '\n\n';
+    // Some files store every word on its own. Here words that stand close together stay one phrase.
+    tight += lines.map(l => l.s.reduce((t, i, k) => { const b = l.s[k - 1], gap = b && i.transform[4] - b.transform[4] - b.width; return t + (!b ? '' : gap >= 0 && gap < Math.abs(i.transform[3] || 10) * .5 ? ' ' : '  ') + i.str.trim(); }, '')).join('\n') + '\n\n';
   }
-  if (text.replace(/\s/g, '').length > 80) return { text };
+  if (text.replace(/\s/g, '').length > 80) return { text, tight };
   const images = []; // scanned: hand over pictures of the first pages
   for (let p = 1; p <= Math.min(doc.numPages, 4); p++) {
     const page = await doc.getPage(p), vp = page.getViewport({ scale: 1.8 }), c = el('canvas', { width: vp.width, height: vp.height });
@@ -435,14 +437,18 @@ async function readAny(file, password) {
 const mask = t => t.replace(/\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{9,}\b/g, m => 'XXXX' + m.replace(/\D/g, '').slice(-4));
 // First the readers in read.js, then Claude if a key was added, then the labels in the text. `sure` means it can be saved without asking.
 async function understand(doc) {
-  const t = mask(doc.text), exact = doc.text && Reader.known(t);
+  const t = mask(doc.text), close = mask(doc.tight || ''), exact = doc.text && (Reader.known(t) || (close && Reader.known(close)));
   if (exact) return { ...exact, sure: true };
   if (doc.text && Reader.receipt(t)) throw { code: 'receipt' };
   try { return { ...await ask(doc, t), sure: true }; } catch (e) {
     if (e?.code !== 'no_key') throw e;
     if (doc.images) throw { code: 'no_key_photo' };
-    const info = Reader.guess(t, doc.file);
+    const info = Reader.guess(t, doc.file) || (close && Reader.guess(close, doc.file));
     if (!info) throw { code: 'no_layout' };
+    if (info.unnamed && !info.short) { // the holder and start date come from the same deposits when they are already here
+      const had = info.deposits.map(f => findDeposit({ ...f, bank: info.name, currency: info.currency }));
+      if (had.every(d => d?.owner && d.principal != null)) return { ...info, deposits: info.deposits.map((f, i) => ({ ...f, owner: had[i].owner, start: had[i].booked || null })), owner: had[0].owner, sure: true };
+    }
     return { ...info, sure: false };
   }
 }
@@ -509,14 +515,15 @@ function checkForm(info, save) {
   const get = {}, one = (label, key, v, a) => { const i = el('input', { value: v ?? '', autocomplete: 'off', ...a }); get[key] = () => i.value.trim(); return el('label', {}, label, i); };
   const pickOne = (label, key, v, opts, change) => { const s = el('select', { onchange: change || null }, opts.map(([k, t]) => el('option', { value: k }, t))); s.value = v; get[key] = () => s.value; return el('label', {}, label, s); };
   const date = { type: 'date' }, l4 = { inputmode: 'numeric', maxlength: 4 };
+  const who = [...new Set([...S.bills, ...S.deposits, ...S.accounts].map(x => x.owner).filter(Boolean))].sort(), listId = 'who-' + Math.random().toString(36).slice(2), family = { list: listId };
   let fds = [];
   const draw = () => {
     const k = info.kind; fds = [];
     const cur = pickOne('Currency', 'currency', info.currency, CUR.map(c => [c, c]));
     if (k === 'deposit') {
       const ds = info.deposits.length ? info.deposits : [{}];
-      box.replaceChildren(el('div.two', {}, one('Bank', 'name', info.name, { required: true }), cur), one('Name on it', 'owner', info.owner),
-        ...ds.map((d, n) => {
+      box.replaceChildren(el('div.two', {}, one('Bank', 'name', info.name, { required: true }), cur), one('Whose deposit is it?', 'owner', info.owner, info.unnamed ? { ...family, required: true } : family),
+        ...(info.unnamed ? [el('p.m', {}, 'This file does not show the name or the start date, so please add them.')] : []), ...ds.map((d, n) => {
           const g = {}, f = (label, key, v, a) => { const i = el('input', { value: v ?? '', autocomplete: 'off', ...a }); g[key] = () => i.value.trim(); return el('label', {}, label, i); };
           const keep = ds.length > 1 && el('label.ck', {}, el('input', { type: 'checkbox', checked: true, onchange: e => { g.on = () => e.target.checked; } }), `Deposit ${n + 1} of ${ds.length}`); g.on = () => true; fds.push([g, d]);
           return el('div.dep', {}, keep, el('div.two', {}, f('Last 4 numbers', 'last4', d.last4, l4), f('Deposit amount', 'principal', d.principal, { ...amt, required: true }), f('Start date', 'start', d.start, date), f('Maturity date', 'maturity', d.maturity, date), f('Maturity amount', 'maturityAmount', d.maturityAmount, amt), f('Interest % a year', 'rate', d.rate, amt)));
@@ -539,7 +546,7 @@ function checkForm(info, save) {
     try { await save({ ...info, kind, name: v('name'), currency: v('currency'), last4: kind === 'deposit' ? many[0].last4 : kind === 'bill' ? '' : v('last4'), property: v('property'), owner: get.owner && ['bank', 'deposit'].includes(kind) ? v('owner') : info.owner,
       total: ['card', 'bill'].includes(kind) ? num(v('total')) : null, min: kind === 'card' ? num(v('min')) : null, due: ['card', 'bill'].includes(kind) ? v('due') || null : null, paid: ['card', 'bill'].includes(kind) && !!get.paid?.(), balance: kind === 'bank' ? num(v('balance')) : null, to: kind === 'bank' ? v('to') || null : info.to || null, deposits: many }); }
     catch (x) { console.error(x?.code || x?.name); err.textContent = notSaved(x); go.disabled = false; go.textContent = 'Save'; }
-  } }, warn, type, box, err, el('div.act', {}, go, el('button', { type: 'button', onclick: () => form.dispatchEvent(new Event('leave')) }, 'Do not save')));
+  } }, el('datalist', { id: listId }, who.map(w => el('option', { value: w }))), warn, type, box, err, el('div.act', {}, go, el('button', { type: 'button', onclick: () => form.dispatchEvent(new Event('leave')) }, 'Do not save')));
   return form;
 }
 
@@ -818,7 +825,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '12';
+const VERSION = '13';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

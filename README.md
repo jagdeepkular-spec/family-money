@@ -14,7 +14,7 @@ This repository holds no family data, passwords or secret keys. The Supabase add
 
 ## How documents are read
 
-Files are opened in the browser. `read.js` reads them right there, at no cost. Layouts it knows, where the figures can be checked against each other, are saved at once: HDFC deposit advices and deposit lists, HDFC and HSBC cards, Empower, DEWA, Dubai service charges, Airtel, and bank statements whose running balance adds up. Anything else is read by its labels and shown in a form to check before saving. If nothing can be read, the app says so at once and offers to type it in or leave it for the daily check.
+Files are opened in the browser. `read.js` reads them right there, at no cost. Layouts it knows, where the figures can be checked against each other, are saved at once: HDFC deposit advices and deposit lists, ICICI deposit summaries (they lack the holder and start date, so the app asks once), HDFC and HSBC cards, Empower, DEWA, Dubai service charges, Airtel, and bank statements whose running balance adds up. Anything else is read by its labels and shown in a form to check before saving. If nothing can be read, the app says so at once and offers to type it in or leave it for the daily check.
 
 With `ANTHROPIC_API_KEY` set, layouts `read.js` does not know go to `family-money-read`, which asks Claude for the details. Long card and account numbers are masked first. The uploaded file is not stored. Statements that arrive by email stay in a private Supabase folder, still password protected, until they are unlocked.
 
