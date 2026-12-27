@@ -29,7 +29,8 @@ function bankBadge(name) {
   return el('span.i.' + c, { 'aria-hidden': 'true' }, t);
 }
 
-const S = { bills: null, accounts: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', edit: null };
+const S = { bills: null, accounts: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', bank: 'all', sort: 'date', edit: null };
+try { S.sort = localStorage.getItem('fm-sort') || 'date'; } catch {}
 const TYPES = { card: 'Credit card', property: 'Dubai property', home: 'Home and other' };
 // Every bill sits in exactly one tab: cards together, the rest by where they are paid
 const TABS = { cards: 'Credit cards', dubai: 'Dubai bills', canada: 'Canada bills', india: 'India bills', other: 'Other bills' };
@@ -107,11 +108,14 @@ const views = {
       syncNote()];
   },
   savings() {
-    const f = x => (S.who === 'all' || x.owner === S.who) && !x.closed;
-    const fd = S.deposits.filter(f).sort((a, b) => (a.maturity || '9' + (b.booked || '')).localeCompare(b.maturity || '9' + (a.booked || ''))), ask = fd.filter(d => d.check), old = fd.filter(d => !d.check && matured(d)), now = fd.filter(d => !d.check && !matured(d));
-    return [el('h1', {}, 'Savings'), savingsSums(f), whoChips([...S.deposits.filter(d => !d.closed), ...S.accounts]), unlockAsk(),
-      el('h2', {}, 'Fixed deposits'),
-      now.length ? el('div.list', {}, now.map(fdRow)) : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
+    const all = [...S.deposits.filter(d => !d.closed), ...S.accounts], who = whoChips(all), banks = bankNames(all);
+    if (S.bank !== 'all' && !banks.has(S.bank)) S.bank = 'all';
+    const f = x => (S.who === 'all' || x.owner === S.who) && (S.bank === 'all' || bankKey(x.bank) === S.bank) && !x.closed;
+    const fd = S.deposits.filter(f).sort((a, b) => (a.maturity || '9' + (b.booked || '')).localeCompare(b.maturity || '9' + (a.booked || ''))).sort(SORTS[S.sort]?.[1]), ask = fd.filter(d => d.check), old = fd.filter(d => !d.check && matured(d)), now = fd.filter(d => !d.check && !matured(d));
+    return [el('h1', {}, 'Savings'), savingsSums(f), who,
+      banks.size > 1 && chips('bank', [['all', 'All banks'], ...[...banks].sort((a, b) => a[1].localeCompare(b[1]))]), unlockAsk(),
+      el('div.head', {}, el('h2', {}, 'Fixed deposits'), fd.length > 1 && sortBox()),
+      now.length ? S.sort === 'bank' ? byBank(now, banks) : el('div.list', {}, now.map(fdRow)) : S.who !== 'all' || S.bank !== 'all' ? el('p.m', {}, 'None for this choice.') : el('p.m', {}, 'Upload a deposit advice to add your first one.'),
       ask.length > 0 && [el('h2', {}, 'Are these still running?'), el('p.m', {}, 'Your email does not say for sure, so they are not in the totals above. Answer once and they move to the right place.'), el('div.list', {}, ask.map(fdRow))],
       old.length > 0 && [el('h2', {}, 'Past their maturity date'), el('p.m', {}, 'These are not in the totals above, because the papers here are for the earlier term. If the bank renewed one, upload its new advice. If it was paid out, tap It was closed.'), el('div.list', {}, old.map(fdRow))],
       el('h2', {}, 'Bank accounts'),
@@ -172,6 +176,26 @@ function fdRow(d) {
       el('button', { onclick: () => settle(d, { closed: true, check: null }, 'marked as closed') }, 'It was closed')));
 }
 function chips(key, opts) { return el('div.chips', { role: 'group' }, opts.map(([v, t]) => el('button', { 'aria-pressed': String(S[key] === v), onclick: () => { S[key] = v; render(); } }, t))); }
+// "HDFC" and "HDFC Bank" are one bank. The shortest spelling in use is the one shown.
+const bankKey = b => { const k = word(b).replace(/ (?:bank|ltd|limited)\b/g, '').trim(); return { 'state of india': 'sbi' }[k] || k || 'other'; };
+function bankNames(list) {
+  const m = new Map();
+  for (const x of list) { const k = bankKey(x.bank), n = x.bank || 'Other'; if (!m.has(k) || n.length < m.get(k).length) m.set(k, n); }
+  return m;
+}
+const SORTS = { date: ['Maturing soonest'], bank: ['Bank', (a, b) => bankKey(a.bank).localeCompare(bankKey(b.bank))],
+  amount: ['Largest amount', (a, b) => (a.currency || 'INR').localeCompare(b.currency || 'INR') * -1 || (b.principal ?? -1) - (a.principal ?? -1)], rate: ['Highest interest', (a, b) => (b.rate ?? -1) - (a.rate ?? -1)] };
+function sortBox() {
+  const s = el('select', { onchange: () => { S.sort = s.value; try { localStorage.setItem('fm-sort', s.value); } catch {} render(); $('.sort select')?.focus(); } }, Object.entries(SORTS).map(([k, [t]]) => el('option', { value: k }, t)));
+  s.value = SORTS[S.sort] ? S.sort : 'date';
+  return el('label.sort', {}, 'Sort by', s);
+}
+function byBank(list, banks) {
+  return [...new Set(list.map(d => bankKey(d.bank)))].map(k => {
+    const mine = list.filter(d => bankKey(d.bank) === k);
+    return [el('h3', {}, banks.get(k), el('span.m', {}, `${mine.length} ${mine.length === 1 ? 'deposit' : 'deposits'}, ${totals(mine, d => d.principal).map(([c, n]) => money(n, c)).join(' and ')}`)), el('div.list', {}, mine.map(fdRow))];
+  });
+}
 function whoChips(list) {
   const who = [...new Set(list.map(x => x.owner).filter(Boolean))].sort();
   if (S.who !== 'all' && !who.includes(S.who)) S.who = 'all';
@@ -187,7 +211,7 @@ function render() {
   document.querySelectorAll('[data-tab]').forEach(b => b.dataset.tab === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $('#main').replaceChildren(...views[S.tab]().flat(2).filter(Boolean));
 }
-function go(tab) { S.who = 'all'; S.tab = views[tab] ? tab : 'home'; render(); scrollTo(0, 0); }
+function go(tab) { S.who = S.bank = 'all'; S.tab = views[tab] ? tab : 'home'; render(); scrollTo(0, 0); }
 
 // ---------- saving ----------
 const vault = Store.vault;
@@ -794,7 +818,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '11';
+const VERSION = '12';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();
