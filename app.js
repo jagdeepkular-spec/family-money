@@ -236,7 +236,7 @@ function toast(msg, undo) {
 
 // ---------- the same thing is never added twice ----------
 const word = s => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
-const person = s => word(s).replace(/\bco\b/g, 'company').replace(/\bpvt\b/g, 'private').replace(/\bltd\b/g, 'limited').replace(/\s+/g, ' '); // one spelling for a name
+const person = s => word(s).replace(/\bco\b/g, 'company').replace(/ (?:pvt|private|ltd|limited)\b/g, '').replace(/\s+/g, ' ').trim(); // one spelling for a name
 const near = (a, b, n) => Math.abs(asDate(a) - asDate(b)) <= n * 864e5;
 const plus = (s, n) => { const d = asDate(s); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const sameCur = (a, b) => (a.currency || 'INR') === (b.currency || 'INR');
@@ -445,9 +445,9 @@ async function understand(doc) {
     if (doc.images) throw { code: 'no_key_photo' };
     const info = Reader.guess(t, doc.file) || (close && Reader.guess(close, doc.file));
     if (!info) throw { code: 'no_layout' };
-    if (info.unnamed && !info.short) { // the holder and start date come from the same deposits when they are already here
+    if (info.lacks && !info.short) { // what the file leaves out comes from the same deposits when they are already here
       const had = info.deposits.map(f => findDeposit({ ...f, bank: info.name, currency: info.currency }));
-      if (had.every(d => d?.owner && d.principal != null)) return { ...info, deposits: info.deposits.map((f, i) => ({ ...f, owner: had[i].owner, start: had[i].booked || null })), owner: had[0].owner, sure: true };
+      if (had.every((d, i) => d?.owner && d.maturity && d.principal === info.deposits[i].principal && (!info.deposits[i].maturity || info.deposits[i].maturity === d.maturity))) return { ...info, deposits: info.deposits.map((f, i) => ({ ...f, owner: had[i].owner, start: had[i].booked || null, maturity: f.maturity || had[i].maturity })), owner: had[0].owner, sure: true };
     }
     return { ...info, sure: false };
   }
@@ -522,8 +522,8 @@ function checkForm(info, save) {
     const cur = pickOne('Currency', 'currency', info.currency, CUR.map(c => [c, c]));
     if (k === 'deposit') {
       const ds = info.deposits.length ? info.deposits : [{}];
-      box.replaceChildren(el('div.two', {}, one('Bank', 'name', info.name, { required: true }), cur), one('Whose deposit is it?', 'owner', info.owner, info.unnamed ? { ...family, required: true } : family),
-        ...(info.unnamed ? [el('p.m', {}, 'This file does not show the name or the start date, so please add them.')] : []), ...ds.map((d, n) => {
+      box.replaceChildren(el('div.two', {}, one('Bank', 'name', info.name, { required: true }), cur), one('Whose deposit is it?', 'owner', info.owner, info.lacks ? { ...family, required: true } : family),
+        ...(info.lacks ? [el('p.m', {}, `This file does not show ${info.lacks}. Please add what you know.`)] : []), ...ds.map((d, n) => {
           const g = {}, f = (label, key, v, a) => { const i = el('input', { value: v ?? '', autocomplete: 'off', ...a }); g[key] = () => i.value.trim(); return el('label', {}, label, i); };
           const keep = ds.length > 1 && el('label.ck', {}, el('input', { type: 'checkbox', checked: true, onchange: e => { g.on = () => e.target.checked; } }), `Deposit ${n + 1} of ${ds.length}`); g.on = () => true; fds.push([g, d]);
           return el('div.dep', {}, keep, el('div.two', {}, f('Last 4 numbers', 'last4', d.last4, l4), f('Deposit amount', 'principal', d.principal, { ...amt, required: true }), f('Start date', 'start', d.start, date), f('Maturity date', 'maturity', d.maturity, date), f('Maturity amount', 'maturityAmount', d.maturityAmount, amt), f('Interest % a year', 'rate', d.rate, amt)));
@@ -825,7 +825,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '13';
+const VERSION = '14';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

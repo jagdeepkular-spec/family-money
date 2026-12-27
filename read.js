@@ -42,6 +42,17 @@ function fdList(t) {
   return { whole, info: { ...none, kind: 'deposit', name: 'HDFC', owner: deposits[0].owner, deposits, ...(whole ? {} : { short: { read: deposits.length, rows: rows.length, sum: add('principal'), total: sum ? n(sum[1]) : null } }) } };
 }
 
+// ICICI Bank "Deposit accounts" for companies: it has the holder, but no dates and no interest rate.
+function iciciCompany(t) {
+  const flat = t.replace(/\s+/g, ' ');
+  if (!/DEPOSIT ACCOUNTS/.test(flat) || !/Account Number\/Name Status Currency Deposit Amount Maturity Amount Ledger Balance/i.test(flat)) return null;
+  const all = (flat.match(/X{4,}\d{4}/g) || []).length;
+  const rows = [...flat.matchAll(/X{4,}(\d{4}) ((?:(?!X{4,}\d{4}).)+?) [A-Z] ([A-Z]{3}) \3 ([\d,.]+) \3 ([\d,.]+) \3 [\d,.]+/g)];
+  if (!rows.length) return null;
+  const deposits = rows.map(m => ({ last4: m[1], owner: m[2].trim(), principal: n(m[4]), maturityAmount: n(m[5]), maturity: null, rate: null, start: null }));
+  return { info: { ...none, kind: 'deposit', name: 'ICICI', owner: deposits[0].owner, currency: rows[0][3], last4: deposits[0].last4, deposits, lacks: 'the dates or the interest rate', ...(all > rows.length ? { short: { read: rows.length, rows: all, sum: 0, total: null } } : {}) } };
+}
+
 // ICICI Bank "FD account summary". It names the bank only in a picture, and shows neither the holder nor the start date.
 function iciciList(t) {
   const flat = t.replace(/\s+/g, ' ');
@@ -49,7 +60,7 @@ function iciciList(t) {
   const rows = [...flat.matchAll(/X{4,}(\d{4}) ([\d,.]+) ([\d,.]+) [\d,.]+ ([A-Z]{3}) ([A-Z][a-z]{2} \d{1,2}, \d{4}) (\d{1,2}(?:\.\d+)?) ?% .*?\b([YN])\b/g)], all = (flat.match(/X{4,}\d{4}/g) || []).length;
   if (!rows.length) return null;
   const deposits = rows.map(m => ({ last4: m[1], principal: n(m[2]), maturityAmount: n(m[3]), maturity: day(m[5]), rate: n(m[6]), start: null, onMaturity: m[7] === 'Y' ? 'Renews by itself' : null }));
-  return { info: { ...none, kind: 'deposit', name: 'ICICI', currency: rows[0][4], last4: deposits[0].last4, deposits, unnamed: true, ...(all > rows.length ? { short: { read: rows.length, rows: all, sum: 0, total: null } } : {}) } };
+  return { info: { ...none, kind: 'deposit', name: 'ICICI', currency: rows[0][4], last4: deposits[0].last4, deposits, lacks: 'the name or the start date', ...(all > rows.length ? { short: { read: rows.length, rows: all, sum: 0, total: null } } : {}) } };
 }
 
 function known(t) {
@@ -192,7 +203,7 @@ function bank(t, file) {
 }
 // Reads by labels when the layout is new. Null when nothing useful was found.
 function guess(text, file = '') {
-  const t = tidy(text), all = fdList(t) || iciciList(t); if (all) return all.info;
+  const t = tidy(text), all = fdList(t) || iciciList(t) || iciciCompany(t); if (all) return all.info;
   const top = t.slice(0, 12000), fd = deposits(top), b = bankOf(top, file);
   if (fd) return { ...none, kind: 'deposit', name: b?.[1] || '', currency: money(top, b?.[2]), owner: titled(top), last4: fd[0].last4, deposits: fd };
   const who = NAMES.find(x => x[0].test(file) || x[0].test(top)), cur = money(top, who?.[2] || b?.[2]), D = s => dates(s, cur === 'CAD');
