@@ -29,7 +29,7 @@ function bankBadge(name) {
   return el('span.i.' + c, { 'aria-hidden': 'true' }, t);
 }
 
-const S = { bills: null, accounts: [], funds: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', bank: 'all', sort: 'date', edit: null };
+const S = { bills: null, accounts: [], funds: [], proposals: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', bank: 'all', sort: 'date', edit: null };
 try { S.sort = localStorage.getItem('fm-sort') || 'date'; } catch {}
 const TYPES = { card: 'Credit card', property: 'Dubai property', home: 'Home and other' };
 // Every bill sits in exactly one tab: cards together, the rest by where they are paid
@@ -63,7 +63,7 @@ const open = () => S.bills.filter(b => b.status !== 'paid');
 const byDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999');
 const upcoming = () => open().filter(b => isDate(b.due) && days(b.due) >= 0).sort(byDue);
 const late = () => open().filter(b => isDate(b.due) && days(b.due) < 0 && !b.autopay).sort(byDue);
-const locked = () => [...open(), ...S.deposits.filter(d => !d.closed)].filter(x => x.lock && !x.lock.queued);
+const locked = () => [...open(), ...S.deposits.filter(d => !d.closed), ...pending()].filter(x => x.lock && !x.lock.queued);
 
 function billRow(b) {
   const isPaid = b.status === 'paid', od = !isPaid && isDate(b.due) && days(b.due) < 0 && !b.autopay;
@@ -93,6 +93,7 @@ const views = {
     const unknown = month.filter(b => b.amount == null).length;
     const nodate = open().filter(b => !isDate(b.due));
     return [
+      confirmAsk(),
       next ? el('section.hero', {}, el('small', {}, od.length ? 'Check this first' : 'Next bill to pay'),
         el('div.big', {}, next.amount != null ? money(next.amount, next.currency) : next.biller),
         el('p', {}, `${next.amount != null ? next.biller + (next.property ? ', ' + next.property : '') : 'Amount needed'}. ${next.dueEstimated ? 'Due about' : 'Due'} ${show(next.due)}, ${when(next.due)}.`),
@@ -320,6 +321,46 @@ function askSame(box, name, update, separate) {
   box.scrollIntoView({ block: 'nearest' });
 }
 
+// ---------- deposit changes found in the email ----------
+// The daily email check only writes a proposal. Nothing about a deposit changes until a person answers here.
+const target = p => S.deposits.find(d => d.id === p.target) || (p.change === 'update' ? null : findDeposit(p));
+function settled(p) { // already so in the app, for example because the advice was uploaded in the meantime
+  const d = target(p);
+  if (p.change === 'close') return !d || !!d.closed;
+  if (p.change === 'update') return !d;
+  if (d?.booked && p.booked && p.booked < plus(d.booked, -5)) return true; // an email about an earlier term
+  return !!d && !d.closed && p.principal != null && d.principal === p.principal && !!d.booked && !!p.booked && near(d.booked, p.booked, 5);
+}
+const pending = () => S.proposals.filter(p => !p.answer && !settled(p));
+function confirmAsk() {
+  const list = pending();
+  return list.length ? el('section.confirm', {}, el('h2', {}, 'Please confirm'), el('p.m', {}, 'Found in your email. Nothing changes until you answer.'), el('div.list', {}, list.map(proposalRow))) : null;
+}
+function proposalRow(p) {
+  const d = target(p), ending = p.last4 || d?.last4, name = `${p.bank} deposit${ending ? ' ' + ending : ''}`, kind = p.change === 'add' && d ? 'renew' : p.change;
+  const ask = { add: `Add ${name}?`, renew: `Renew ${name}?`, update: `Correct ${name}?`, close: `Remove ${name}?` }[kind], yes = { add: 'Yes, add it', renew: 'Yes, renew it', update: 'Yes, correct it', close: 'Yes, remove it' }[kind];
+  const was = (k, f) => kind !== 'close' && d && p[k] != null && d[k] !== p[k] ? el('span.was', {}, d[k] != null && d[k] !== '' ? 'app has ' + f(d[k]) : 'new') : null;
+  const fact = (label, k, f) => { const v = p[k] ?? d?.[k]; return v != null && v !== '' ? el('div', {}, el('dt', {}, label), el('dd', {}, f(v)), was(k, f)) : null; }, cash = n => money(n, p.currency || d?.currency);
+  const mail = p.emailUrl?.startsWith('https://mail.google.com/') ? el('a', { href: p.emailUrl, target: '_blank', rel: 'noopener' }, 'Open the email') : null, unread = p.lock && p.principal == null;
+  return el('div.fd.ask1', {}, bankBadge(p.bank), el('div.n', {}, ask, el('span', {}, [p.owner || d?.owner, p.said].filter(Boolean).join(' · '))),
+    el('dl', {}, fact('Number ends in', 'last4', String), fact('Amount', 'principal', cash), fact('Started', 'booked', full), fact('Matures', 'maturity', full), fact('Maturity amount', 'maturityAmount', cash), fact('Interest a year', 'rate', n => n + '%')),
+    unread && el('p.m.wide', {}, p.lock.queued ? 'The amount is being read from the bank’s file.' : 'The amount is in a locked file from the bank. Unlock it to see the details.'),
+    el('div.act.wide', {}, unread && !p.lock.queued && el('button.go', { onclick: () => unlockForm(p.lock.group) }, 'Unlock'),
+      !unread && el('button.go', { onclick: () => p.principal == null && kind !== 'close' && kind !== 'update' ? fdForm(p, p) : answer(p, true) }, p.principal == null && kind !== 'close' && kind !== 'update' ? 'Fill in the amount' : yes),
+      el('button', { onclick: () => answer(p, false) }, 'No'), kind === 'add' && !unread && p.principal != null && el('button.t', { onclick: () => fdForm(p, p) }, 'Change details'), mail));
+}
+const PARTS = ['bank', 'last4', 'owner', 'currency', 'principal', 'rate', 'booked', 'maturity', 'maturityAmount', 'onMaturity', 'emailUrl', 'group'];
+const answer = guard(async (p, yes) => {
+  const d = target(p), path = 'proposals/' + p.id, reply = v => save(path, { answer: v, answered: v ? today() : null });
+  if (!yes) { await reply('no'); toast('Nothing was changed', () => guard(reply)(null)); return; }
+  const facts = Object.fromEntries(PARTS.map(k => [k, p[k] ?? null])), known = given({ ...facts, bank: null }); // the bank keeps the name it has here
+  const change = p.change === 'close' ? { closed: true, check: null } : !d ? { ...facts, last4: p.last4 || '', currency: p.currency || 'INR', lock: null } : p.change === 'update' ? known : { ...given({ last4: d.last4 ? null : p.last4, emailUrl: p.emailUrl }), ...newTerm(d, facts), closed: false };
+  if (p.change === 'close' && !d) { await reply('yes'); return; }
+  const id = d?.id || freshId('deposits', slug(`fd ${p.bank} ${p.last4 || p.booked || ''} ${p.principal}`)), before = d && Object.fromEntries(Object.keys(change).map(k => [k, d[k] ?? null]));
+  await save('deposits/' + id, change); await reply('yes');
+  toast(p.change === 'close' ? 'Deposit removed' : d ? 'Deposit updated' : 'Deposit added', guard(async () => { await (d ? save('deposits/' + id, before) : Store.remove('deposits/' + id)); await reply(null); }));
+});
+
 // ---------- dialogs ----------
 const dlg = $('#dlg');
 function sheet(title, ...kids) { dlg.replaceChildren(el('h2', { id: 'dt' }, title), ...kids.flat().filter(Boolean)); if (!dlg.open) dlg.showModal(); }
@@ -361,7 +402,8 @@ function billForm(b = {}, extra) {
       await put(b.id || newId('bill'), d);
     }, b.id && 'bills/' + b.id));
 }
-function fdForm(d = {}) {
+function fdForm(d = {}, asked) { // asked: the proposal this answers, whose details are not saved as a deposit yet
+  if (asked) { const { id, lock, ...rest } = d; d = rest; }
   S.edit = { kind: 'fd', id: d.id }; const box = el('div', {});
   const mail = d.emailUrl?.startsWith('https://mail.google.com/') ? el('p', {}, el('a', { href: d.emailUrl, target: '_blank', rel: 'noopener' }, 'Open the email')) : null;
   sheet(d.id ? `${d.bank} deposit ${d.last4 || ''}` : 'Add a fixed deposit', mail,
@@ -373,7 +415,7 @@ function fdForm(d = {}) {
     d.past?.length > 0 && el('p.m', {}, 'Earlier terms: ' + d.past.map(t => `${money(t.principal, d.currency)} from ${full(t.booked)} to ${full(t.maturity)}`).join('; ')),
     actions(async () => {
       const p = num(val('f-amount')), n = { bank: val('f-bank') || 'Bank', last4: val('f-l4'), principal: p, currency: val('f-cur'), rate: num(val('f-rate')), maturityAmount: num(val('f-mat')), booked: val('f-start') || null, maturity: val('f-due') || null, owner: val('f-owner') };
-      const put = async (id, data) => { await save('deposits/' + id, data); shut(); toast('Deposit saved'); }, same = !d.id && findDeposit(n);
+      const put = async (id, data) => { await save('deposits/' + id, { ...(asked ? given({ emailUrl: asked.emailUrl, group: asked.group, onMaturity: asked.onMaturity }) : {}), ...data }); if (asked) await save('proposals/' + asked.id, { answer: 'yes', answered: today() }); shut(); toast('Deposit saved'); }, same = !d.id && findDeposit(n);
       if (same) return askSame(box, `${same.bank} deposit ${same.last4 || ''}`.trim(), () => put(same.id, { ...given({ bank: n.bank, last4: n.last4, owner: n.owner }), ...newTerm(same, n) }), n.last4 && same.last4 === n.last4 ? null : () => put(newId('fd'), n));
       await put(d.id || newId('fd'), { ...n, check: null, ...(p != null && p !== d.principal && d.lock ? { lock: null } : {}) });
     }, d.id && 'deposits/' + d.id));
@@ -693,7 +735,7 @@ async function keep(group, pw) {
 }
 const groupOf = info => [...S.bills, ...S.deposits].find(x => x.group && x.last4 && x.last4 === info.last4)?.group
   || `${info.name.split(' ')[0] || 'Other'} ${{ card: 'cards', deposit: 'deposits' }[info.kind] || 'statements'}${info.owner ? ', ' + info.owner.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : ''}`;
-const groupsKnown = () => [...new Set([...S.bills, ...S.deposits].map(x => x.lock?.group || x.group).filter(Boolean).concat(vault.names()))].sort();
+const groupsKnown = () => [...new Set([...S.bills, ...S.deposits, ...S.proposals].map(x => x.lock?.group || x.group).filter(Boolean).concat(vault.names()))].sort();
 function passwordsAsk() {
   const n = groupsKnown().filter(g => !vault.get(g)).length;
   if (!n || locked().length) return null;
@@ -732,7 +774,7 @@ function passwordsForm() {
 // ---------- unlocking statements that came by email ----------
 // Opens one stored statement and fills in its record. Gives 'ok', or 'wait' when the daily check will read it.
 async function openLocked(x, pw) {
-  const doc = await readPdf(await Store.file(x.lock.path), pw), old = x.lock.path, path = (x.biller ? 'bills/' : 'deposits/') + x.id, group = x.lock.group;
+  const doc = await readPdf(await Store.file(x.lock.path), pw), old = x.lock.path, path = (x.biller ? 'bills/' : x.change ? 'proposals/' : 'deposits/') + x.id, group = x.lock.group;
   let info;
   try {
     info = await understand(doc);
@@ -755,6 +797,10 @@ async function openLocked(x, pw) {
     const f = info.deposits.find(d => d.last4 === x.last4 && d.principal != null) || (info.deposits.length === 1 ? info.deposits[0] : null);
     if (f?.principal == null) throw new Error('no amount');
     const n = { ...f, last4: x.last4 || f.last4, booked: f.start, bank: x.bank, currency: info.currency, owner: x.owner };
+    if (x.change) { // only the question is filled in; the deposit waits for the answer
+      await save(path, { group, lock: null, currency: info.currency, last4: n.last4 || '', ...given({ principal: f.principal, rate: f.rate, booked: f.start, maturity: f.maturity, maturityAmount: f.maturityAmount, onMaturity: f.onMaturity }) });
+      x.lock = null; Store.dropFile(old); return 'ok';
+    }
     twin = x.principal == null ? findDeposit(n, x.id) : null;
     await save(twin ? 'deposits/' + twin.id : path, { group, currency: info.currency, ...newTerm(twin || (x.principal == null ? { ...x, booked: null, maturity: null } : x), n), ...(twin && !twin.emailUrl ? { emailUrl: x.emailUrl || null } : {}) });
   }
@@ -857,7 +903,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '16';
+const VERSION = '17';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

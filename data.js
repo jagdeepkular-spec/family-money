@@ -4,7 +4,7 @@ const SUPABASE_URL = 'https://dbmcghzmlpuwmtidfdxl.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_C9pFvAhDaNce1NwagZhYfQ_p69L6RJ1';
 const Store = (() => {
   const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'family-money-session' } });
-  const KINDS = ['bills', 'deposits', 'accounts', 'funds', 'statements', 'inbox', 'meta'];
+  const KINDS = ['bills', 'deposits', 'accounts', 'funds', 'proposals', 'statements', 'inbox', 'meta'];
   let onChange = () => {}, last = '';
   const ok = ({ data, error }) => { if (error) throw error; return data; };
   async function load() {
