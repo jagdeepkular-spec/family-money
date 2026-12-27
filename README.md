@@ -20,7 +20,7 @@ With `ANTHROPIC_API_KEY` set, layouts `read.js` does not know go to `family-mone
 
 ## No duplicates
 
-Uploads, typed entries and the daily check all look for an existing item first. A deposit is matched by bank and number, and a renewal updates it while the earlier term is kept in `past`. A bill is matched by company, amount and due date, a card by its number and month, an account by bank and number. Overlapping statements add only new entries, and repeated payments inside one statement are kept. Typing something that already exists asks whether to update it or keep both.
+Uploads, typed entries and the daily check all look for an existing item first. A deposit is matched by bank and number, and a renewal updates it while the earlier term is kept in `past`. A bill is matched by company, amount and due date, a card by its number and month, an account by bank and number. Overlapping statements add only new entries, and repeated payments inside one statement are kept. Typing something similar asks whether to update it or keep both; the very same item can only be updated. Unique indexes in the database refuse a second copy as a last check. When a deposit list does not add up to its printed total, the app says so before saving.
 
 On a deposit, `check` holds a question about whether it still runs and keeps it out of the totals, `closed` hides it so old emails cannot bring it back, and `withdrawn` is an amount taken out early.
 

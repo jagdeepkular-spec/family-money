@@ -192,7 +192,8 @@ function go(tab) { S.who = 'all'; S.tab = views[tab] ? tab : 'home'; render(); s
 // ---------- saving ----------
 const vault = Store.vault;
 const save = Store.save; // changes only the given fields when the record exists
-const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast('That did not save. Check your connection and try again.'); } };
+const notSaved = e => e?.code === '23505' ? 'This is already in the app, so it was not added again.' : 'That did not save. Check your connection and try again.';
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); toast(notSaved(e)); } };
 const pay = guard(async (b, yes) => {
   await save('bills/' + b.id, { status: yes ? 'paid' : 'open', paidOn: yes ? today() : null });
   toast(yes ? `${b.biller} marked paid` : `${b.biller} is open again`, yes && (() => pay(b, false)));
@@ -211,6 +212,7 @@ function toast(msg, undo) {
 
 // ---------- the same thing is never added twice ----------
 const word = s => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
+const person = s => word(s).replace(/\bco\b/g, 'company').replace(/\bpvt\b/g, 'private').replace(/\bltd\b/g, 'limited').replace(/\s+/g, ' '); // one spelling for a name
 const near = (a, b, n) => Math.abs(asDate(a) - asDate(b)) <= n * 864e5;
 const plus = (s, n) => { const d = asDate(s); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const sameCur = (a, b) => (a.currency || 'INR') === (b.currency || 'INR');
@@ -233,6 +235,8 @@ function findDeposit(n, skip) {
   const list = S.deposits.filter(d => d.id !== skip && sameCur(d, n) && sameBank(d.bank, n.bank));
   return list.find(d => {
     if (!n.last4 || d.last4 !== n.last4) return false;
+    const other = d.owner && n.owner && person(d.owner) !== person(n.owner); // two people can have deposits that end in the same four numbers
+    if (other && d.principal != null && !(d.principal === n.principal && d.booked && n.booked && near(d.booked, n.booked, 5))) return false;
     if (d.principal == null || !d.booked || !n.booked || near(d.booked, n.booked, 5)) return true;
     const [early, next] = d.booked < n.booked ? [d, n] : [n, d];
     return !early.maturity || next.booked >= plus(early.maturity, -3); // terms that overlap belong to two deposits
@@ -269,8 +273,8 @@ function freshEntries(txns, info, skip) {
 // Typed entries: say what is already there, and let the person decide.
 const given = d => Object.fromEntries(Object.entries(d).filter(([, v]) => v != null && v !== '' && v !== false)); // only what was filled in
 function askSame(box, name, update, separate) {
-  box.replaceChildren(el('div.ask', {}, el('div', {}, el('b', {}, `${name} is already here`), el('p.m', {}, 'Update it with what you typed, or keep both if they really are different.')),
-    el('button.go', { type: 'button', onclick: guard(update) }, 'Update it'), el('button', { type: 'button', onclick: guard(separate) }, 'Keep both')));
+  box.replaceChildren(el('div.ask', {}, el('div', {}, el('b', {}, `${name} is already here`), el('p.m', {}, separate ? 'Update it with what you typed, or keep both if they really are different.' : 'So it is not added a second time. You can update it with what you typed.')),
+    el('button.go', { type: 'button', onclick: guard(update) }, 'Update it'), separate && el('button', { type: 'button', onclick: guard(separate) }, 'Keep both')));
   box.scrollIntoView({ block: 'nearest' });
 }
 
@@ -311,7 +315,7 @@ function billForm(b = {}, extra) {
       if (due !== (b.due || null)) d.dueEstimated = false;
       if (amount != null && b.lock) d.lock = null;
       const put = async (id, data) => { await save('bills/' + id, data); shut(); toast(`Bill saved in ${TABS[tabOf(data)]}`); }, same = !b.id && findBill(d);
-      if (same) return askSame(box, `${same.biller}${same.due ? ', due ' + show(same.due) : ''}`, () => put(same.id, { ...given(d), status: same.status, lock: d.amount != null ? null : same.lock ?? null }), () => put(newId('bill'), d));
+      if (same) return askSame(box, `${same.biller}${same.due ? ', due ' + show(same.due) : ''}`, () => put(same.id, { ...given(d), status: same.status, lock: d.amount != null ? null : same.lock ?? null }), word(same.biller) === word(d.biller) && same.due === d.due && same.amount === d.amount && (same.property || '') === d.property ? null : () => put(newId('bill'), d));
       await put(b.id || newId('bill'), d);
     }, b.id && 'bills/' + b.id));
 }
@@ -328,7 +332,7 @@ function fdForm(d = {}) {
     actions(async () => {
       const p = num(val('f-amount')), n = { bank: val('f-bank') || 'Bank', last4: val('f-l4'), principal: p, currency: val('f-cur'), rate: num(val('f-rate')), maturityAmount: num(val('f-mat')), booked: val('f-start') || null, maturity: val('f-due') || null, owner: val('f-owner') };
       const put = async (id, data) => { await save('deposits/' + id, data); shut(); toast('Deposit saved'); }, same = !d.id && findDeposit(n);
-      if (same) return askSame(box, `${same.bank} deposit ${same.last4 || ''}`.trim(), () => put(same.id, { ...given({ bank: n.bank, last4: n.last4, owner: n.owner }), ...newTerm(same, n) }), () => put(newId('fd'), n));
+      if (same) return askSame(box, `${same.bank} deposit ${same.last4 || ''}`.trim(), () => put(same.id, { ...given({ bank: n.bank, last4: n.last4, owner: n.owner }), ...newTerm(same, n) }), n.last4 && same.last4 === n.last4 ? null : () => put(newId('fd'), n));
       await put(d.id || newId('fd'), { ...n, check: null, ...(p != null && p !== d.principal && d.lock ? { lock: null } : {}) });
     }, d.id && 'deposits/' + d.id));
 }
@@ -341,7 +345,7 @@ function acctForm(a = {}) {
     box, actions(async () => {
       const n = { bank: val('f-bank') || 'Bank', last4: val('f-l4'), balance: num(val('f-amount')), currency: val('f-cur'), asOf: val('f-due') || null, owner: val('f-owner') };
       const put = async (id, data) => { await save('accounts/' + id, data); shut(); toast('Account saved'); }, same = !a.id && findAccount(n);
-      if (same) return askSame(box, `${same.bank} ${same.last4}`, () => put(same.id, given(n)), () => put(newId('acct'), n));
+      if (same) return askSame(box, `${same.bank} ${same.last4}`, () => put(same.id, given(n)), null);
       await put(a.id || newId('acct'), n);
     }, a.id && 'accounts/' + a.id));
 }
@@ -501,16 +505,17 @@ function checkForm(info, save) {
     }
   };
   const type = pickOne('What is it?', 'kind', info.kind, KINDS, e => { info.kind = e.target.value; draw(); }); draw();
+  const gap = info.short, warn = gap && el('p.late', { role: 'alert' }, gap.rows > gap.read ? `The file lists ${gap.rows} deposits, but only ${gap.read} could be read. Add the missing ones by hand after saving.` : gap.total != null ? `The deposits below add up to ${money(gap.sum, info.currency)}, but the file says ${money(gap.total, info.currency)}. Check them against the file.` : 'The file shows no total to check these against. Compare them with the file.');
   const form = el('form.check', { onsubmit: async e => {
     e.preventDefault(); err.textContent = '';
     const v = k => get[k]?.() || '', kind = v('kind'), many = kind === 'deposit' ? fds.filter(([g]) => g.on()).map(([g, d]) => ({ ...d, last4: g.last4(), principal: num(g.principal()), rate: num(g.rate()), start: g.start() || null, maturity: g.maturity() || null, maturityAmount: num(g.maturityAmount()) })) : [];
     const bad = kind === 'deposit' ? !many.length || many.some(d => d.principal == null) : num(v(kind === 'bank' ? 'balance' : 'total')) == null;
     if (bad) { err.textContent = kind === 'deposit' && !many.length ? 'Tick at least one deposit.' : 'Type the amount as a number.'; return; }
-    go.disabled = true;
+    go.disabled = true; go.textContent = 'Saving…';
     try { await save({ ...info, kind, name: v('name'), currency: v('currency'), last4: kind === 'deposit' ? many[0].last4 : kind === 'bill' ? '' : v('last4'), property: v('property'), owner: get.owner && ['bank', 'deposit'].includes(kind) ? v('owner') : info.owner,
       total: ['card', 'bill'].includes(kind) ? num(v('total')) : null, min: kind === 'card' ? num(v('min')) : null, due: ['card', 'bill'].includes(kind) ? v('due') || null : null, paid: ['card', 'bill'].includes(kind) && !!get.paid?.(), balance: kind === 'bank' ? num(v('balance')) : null, to: kind === 'bank' ? v('to') || null : info.to || null, deposits: many }); }
-    catch (x) { console.error(x?.code || x?.name); err.textContent = 'That did not save. Check your connection and try again.'; go.disabled = false; }
-  } }, type, box, err, el('div.act', {}, go, el('button', { type: 'button', onclick: () => form.dispatchEvent(new Event('leave')) }, 'Do not save')));
+    catch (x) { console.error(x?.code || x?.name); err.textContent = notSaved(x); go.disabled = false; go.textContent = 'Save'; }
+  } }, warn, type, box, err, el('div.act', {}, go, el('button', { type: 'button', onclick: () => form.dispatchEvent(new Event('leave')) }, 'Do not save')));
   return form;
 }
 
@@ -518,7 +523,7 @@ const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, 
 async function store(info, file, txns, partial) {
   const clean = o => (o || '').replace(/\s+/g, ' ').trim().replace(/\b(mr|mrs|ms)\.?\s+/i, '').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
   info = settleBill(info);
-  const owner = clean(info.owner), family = ow => [...S.bills, ...S.deposits].map(x => x.owner).find(o => o && ow && o.toLowerCase() === ow.toLowerCase()) || ow;
+  const owner = clean(info.owner), family = ow => [...S.bills, ...S.deposits].map(x => x.owner).find(o => o && ow && person(o) === person(ow)) || ow;
   const earlier = info.kind === 'card' && info.last4 ? S.bills.find(b => b.type === 'card' && b.last4 === info.last4) : null;
   const who = earlier?.owner || family(owner), done = [], again = same => same ? ' (already here, so it was updated)' : '';
   if ((info.kind === 'card' || info.kind === 'bill') && (info.total != null || info.due)) {
@@ -558,8 +563,8 @@ async function readFiles(files) {
   if (!files.length) return;
   const list = el('div', {}), close = el('button.go', { disabled: true, onclick: shut }, 'Reading…');
   sheet(files.length > 1 ? `Reading ${files.length} files` : 'Reading your file', list, el('div.act', {}, close));
-  let busy = true, open = 0; // forms still waiting for Save
-  const settle = () => { close.disabled = busy; close.textContent = busy ? 'Reading…' : open ? 'Close without saving' : 'Done'; close.className = open ? '' : 'go'; };
+  let busy = true, open = 0, saving = 0; // forms still waiting for Save, and forms being saved
+  const settle = () => { close.disabled = busy || !!saving; close.textContent = busy ? 'Reading…' : saving ? 'Saving…' : open ? 'Close without saving' : 'Done'; close.className = open ? '' : 'go'; };
   const used = vault.all(); // saved passwords first, then any typed for this batch
   for (const file of files) {
     const st = el('p.m', { role: 'status' }, 'Opening'), line = el('div.file', {}, el('b', {}, file.name), st); list.append(line);
@@ -571,7 +576,7 @@ async function readFiles(files) {
       say(done.length ? 'Saved. ' + done.join('. ') + (txns.length ? `. Entries saved: ${done.entries}.` + (done.skipped ? ` Already here from another statement: ${done.skipped}.` : '') : '.') + (info.left ? ' The first entry was left out, because the file does not show if it was money in or out.' : partial ? ' Some pages could not be read.' : '') : 'No bill, balance or deposit was found in this file, so nothing was saved.', done.length ? 'good' : 'm');
     };
     const check = info => {
-      const f = checkForm(info, async x => { await put(x); f.remove(); open--; settle(); });
+      const f = checkForm(info, async x => { saving++; settle(); try { await put(x); f.remove(); open--; } finally { saving--; settle(); } });
       f.addEventListener('leave', () => { f.remove(); open--; settle(); say('Not saved'); });
       open++; settle(); line.append(f);
     };
@@ -789,7 +794,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '9';
+const VERSION = '10';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

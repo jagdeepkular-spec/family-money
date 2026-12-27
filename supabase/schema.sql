@@ -48,6 +48,14 @@ $$;
 revoke execute on function public.family_money_save(text, text, jsonb) from public, anon;
 grant execute on function public.family_money_save(text, text, jsonb) to authenticated;
 
+-- The app looks for the same item before saving. These stop a second copy even if two devices save at once.
+create unique index family_money_one_deposit on public.family_money_records (lower(split_part(data->>'bank', ' ', 1)), (data->>'last4'), coalesce(data->>'currency', 'INR'), (data->>'booked'), ((data->>'principal')::numeric))
+  where kind = 'deposits' and data->>'last4' <> '' and data->>'booked' is not null and data->>'principal' is not null;
+create unique index family_money_one_bill on public.family_money_records (lower(data->>'biller'), coalesce(data->>'property', ''), coalesce(data->>'last4', ''), coalesce(data->>'currency', 'INR'), (data->>'due'), ((data->>'amount')::numeric))
+  where kind = 'bills' and data->>'due' is not null and data->>'amount' is not null;
+create unique index family_money_one_account on public.family_money_records (lower(split_part(data->>'bank', ' ', 1)), (data->>'last4'), coalesce(data->>'currency', 'INR'))
+  where kind = 'accounts' and data->>'last4' <> '';
+
 -- Private folder for statements that are still password protected.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('family-money', 'family-money', false, 12582912, array['application/pdf']);

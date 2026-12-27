@@ -24,6 +24,24 @@ const tidy = t => t.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u00a0\u200
 const none = { kind: 'other', name: '', owner: '', last4: '', currency: 'INR', from: null, to: null, total: null, min: null, due: null, balance: null, property: '', deposits: [] };
 const titled = t => /(?:^|\n)\s*(?:MRS?|MS|Mrs?|Ms)\.? +([A-Za-z][A-Za-z .]+?) *(?:\n|  )/.exec(t)?.[1] || '';
 
+// HDFC NetBanking list of all deposits. Each row is read on its own, because a page break can cut one in half,
+// with the page footer in the middle and the two years after it. `whole` means the rows add up to the printed total.
+function fdList(t) {
+  if (!/Maturity\s+Amount[\s\S]{0,200}Deposit\s+Start Date/.test(t)) return null;
+  const flat = t.replace(/\n(?:Name|Customer Name): [\s\S]*?Fixed Deposit Summary/g, '\n').replace(/\s*\n\s*/g, '  ');
+  const sum = /Total\s+INR\s+([\d,.]+)\s+([\d,.]+)/.exec(flat), rows = flat.slice(0, sum?.index).split(/(?=\b\d{1,3}  X{4,}\d{4}\b)/).slice(1), deposits = [];
+  for (const r of rows) {
+    const m = /X{4,}(\d{4})\s+([\s\S]*?)\bINR\s+([\d,.]+)\s+([\d,.]+)([\s\S]*)/.exec(r); if (!m) continue;
+    const end = m[5], dm = [...end.matchAll(/\b(\d{1,2} [A-Z][a-z]{2})\b/g)], years = end.match(/\b20\d\d\b/g) || [], rate = /(?<![\d.])(\d{1,2}\.\d{1,2})(?![\d.])/.exec(end);
+    if (dm.length < 2 || years.length < 2 || !rate) continue;
+    const who = /([A-Za-z&. ]+?)\s*\(/.exec(m[2].split('  ').slice(1).join('  ') || m[2])?.[1]?.trim() || '';
+    deposits.push({ last4: m[1], owner: who, principal: n(m[3]), maturityAmount: n(m[4]), maturity: day(`${dm[0][1]} ${years[0]}`), rate: n(rate[1]), start: day(`${dm[1][1]} ${years[1]}`) });
+  }
+  if (!deposits.length) return null;
+  const add = k => Math.round(deposits.reduce((x, d) => x + d[k], 0) * 100) / 100, whole = !!sum && deposits.length === rows.length && same(add('principal'), n(sum[1])) && same(add('maturityAmount'), n(sum[2])) && deposits.every(d => d.start && d.maturity);
+  return { whole, info: { ...none, kind: 'deposit', name: 'HDFC', owner: deposits[0].owner, deposits, ...(whole ? {} : { short: { read: deposits.length, rows: rows.length, sum: add('principal'), total: sum ? n(sum[1]) : null } }) } };
+}
+
 function known(t) {
   let m;
   if (/DEPOSIT CONFIRMATION\/ ?RENEWAL ADVICE/.test(t) && /hdfc/i.test(t)) {
@@ -44,16 +62,8 @@ function known(t) {
     if (!last4 || n(net) !== n(m[5])) return null; // the two totals must agree
     return { ...none, kind: 'card', name: 'HSBC card', owner: /\b(?:MRS?|MS)\.? ([A-Z ]+)\n/.exec(t)?.[1] || '', last4, total: n(m[5]), min: n(m[2]), due: day(m[1]), from: day(m[3]), to: day(m[4]) };
   }
-  // HDFC NetBanking list of all deposits: the rows must add up to the printed total
-  if (/Maturity\s+Amount[\s\S]{0,200}Deposit\s+Start Date/.test(t) && /\(Sole\s+Owner\)|\((?:Joint|First|Either)/i.test(t)) {
-    const flat = t.replace(/\s*\n\s*/g, '  '), D = '\\d{1,2} [A-Z][a-z]{2}\\s+\\d{4}';
-    const rows = [...flat.matchAll(new RegExp(`XXXX(\\d{4})  (.+?)\\s+INR\\s+([\\d,.]+)\\s+([\\d,.]+)\\s+(${D})\\s+([\\d.]+)\\s+(${D})`, 'g'))];
-    const sum = /Total\s+INR\s+([\d,.]+)\s+([\d,.]+)/.exec(flat), one = s => s.replace(/\s+/g, ' ');
-    const deposits = rows.map(r => ({ last4: r[1], owner: /([A-Za-z .]+?)\s*\(/.exec(r[2].split('  ').slice(1).join('  ') || r[2])?.[1]?.trim() || '', principal: n(r[3]), maturityAmount: n(r[4]), maturity: day(one(r[5])), rate: n(r[6]), start: day(one(r[7])) }));
-    const add = k => deposits.reduce((s, d) => s + d[k], 0);
-    if (!deposits.length || !sum || !same(add('principal'), n(sum[1])) || !same(add('maturityAmount'), n(sum[2])) || deposits.some(d => !d.start || !d.maturity)) return null;
-    return { ...none, kind: 'deposit', name: 'HDFC', owner: deposits[0].owner, deposits };
-  }
+  const list = fdList(t);
+  if (list?.whole) return list.info;
   if (/Emirates Central Cooling/.test(t)) {
     const total = n(/Total Due \(AED\)\s+(-?[\d,.]+)/.exec(t)?.[1]), now = n(/Current Due \(AED\)\*?\s+(-?[\d,.]+)/.exec(t)?.[1]), over = n(/Over Due \(AED\)\*?\s+(-?[\d,.]+)/.exec(t)?.[1]);
     const due = day(/Due\s+Date\s+(\S+)/.exec(t)?.[1]);
@@ -172,7 +182,8 @@ function bank(t, file) {
 }
 // Reads by labels when the layout is new. Null when nothing useful was found.
 function guess(text, file = '') {
-  const t = tidy(text), top = t.slice(0, 12000), fd = deposits(top), b = bankOf(top, file);
+  const t = tidy(text), all = fdList(t); if (all) return all.info;
+  const top = t.slice(0, 12000), fd = deposits(top), b = bankOf(top, file);
   if (fd) return { ...none, kind: 'deposit', name: b?.[1] || '', currency: money(top, b?.[2]), owner: titled(top), last4: fd[0].last4, deposits: fd };
   const who = NAMES.find(x => x[0].test(file) || x[0].test(top)), cur = money(top, who?.[2] || b?.[2]), D = s => dates(s, cur === 'CAD');
   const min = beside(top, [/minimum (?:amount |payment )?due/i, /minimum payment/i, /min(?:\.|imum)? (?:amt|amount)/i], amounts);
