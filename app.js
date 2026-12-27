@@ -447,7 +447,7 @@ async function understand(doc) {
     if (!info) throw { code: 'no_layout' };
     if (info.lacks && !info.short) { // what the file leaves out comes from the same deposits when they are already here
       const had = info.deposits.map(f => findDeposit({ ...f, bank: info.name, currency: info.currency }));
-      if (had.every((d, i) => d?.owner && d.maturity && d.principal === info.deposits[i].principal && (!info.deposits[i].maturity || info.deposits[i].maturity === d.maturity))) return { ...info, deposits: info.deposits.map((f, i) => ({ ...f, owner: had[i].owner, start: had[i].booked || null, maturity: f.maturity || had[i].maturity })), owner: had[0].owner, sure: true };
+      if (had.every((d, i) => d?.owner && d.maturity && d.principal != null && (info.deposits[i].principal == null ? d.maturityAmount === info.deposits[i].maturityAmount : d.principal === info.deposits[i].principal) && (!info.deposits[i].maturity || info.deposits[i].maturity === d.maturity))) return { ...info, deposits: info.deposits.map((f, i) => ({ ...f, principal: had[i].principal, owner: had[i].owner, start: had[i].booked || null, maturity: f.maturity || had[i].maturity })), owner: had[0].owner, sure: true };
     }
     return { ...info, sure: false };
   }
@@ -825,7 +825,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '14';
+const VERSION = '15';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();

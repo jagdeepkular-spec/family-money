@@ -54,13 +54,14 @@ function iciciCompany(t) {
 }
 
 // ICICI Bank "FD account summary". It names the bank only in a picture, and shows neither the holder nor the start date.
+// Its "Balance" already has some interest in it, so it is not the amount that was deposited.
 function iciciList(t) {
   const flat = t.replace(/\s+/g, ' ');
   if (!/FD ACCOUNT SUMMARY/i.test(flat) || !/Accrued Interest/i.test(flat) || !/Auto Renewal/i.test(flat)) return null;
   const rows = [...flat.matchAll(/X{4,}(\d{4}) ([\d,.]+) ([\d,.]+) [\d,.]+ ([A-Z]{3}) ([A-Z][a-z]{2} \d{1,2}, \d{4}) (\d{1,2}(?:\.\d+)?) ?% .*?\b([YN])\b/g)], all = (flat.match(/X{4,}\d{4}/g) || []).length;
   if (!rows.length) return null;
-  const deposits = rows.map(m => ({ last4: m[1], principal: n(m[2]), maturityAmount: n(m[3]), maturity: day(m[5]), rate: n(m[6]), start: null, onMaturity: m[7] === 'Y' ? 'Renews by itself' : null }));
-  return { info: { ...none, kind: 'deposit', name: 'ICICI', currency: rows[0][4], last4: deposits[0].last4, deposits, lacks: 'the name or the start date', ...(all > rows.length ? { short: { read: rows.length, rows: all, sum: 0, total: null } } : {}) } };
+  const deposits = rows.map(m => ({ last4: m[1], principal: null, maturityAmount: n(m[3]), maturity: day(m[5]), rate: n(m[6]), start: null, onMaturity: m[7] === 'Y' ? 'Renews by itself' : null }));
+  return { info: { ...none, kind: 'deposit', name: 'ICICI', currency: rows[0][4], last4: deposits[0].last4, deposits, lacks: 'the name, the start date or the amount first deposited. Its balance already includes some interest', ...(all > rows.length ? { short: { read: rows.length, rows: all, sum: 0, total: null } } : {}) } };
 }
 
 function known(t) {
