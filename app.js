@@ -22,9 +22,12 @@ function icon(name) {
   const N = 'http://www.w3.org/2000/svg', s = document.createElementNS(N, 'svg'), p = document.createElementNS(N, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name] || ICONS.doc); s.append(p); return s;
 }
-const badge = kind => el('span.i', {}, icon(kind));
+const badge = kind => el('span.i.' + (ICONS[kind] ? kind : 'doc'), {}, icon(kind));
 const BANKS = { hdfc: 'HD', icici: 'IC', indusind: 'II', axis: 'AX', hsbc: 'HS' };
-const bankBadge = name => el('span.i', { 'aria-hidden': 'true' }, BANKS[(name || '').toLowerCase().split(' ')[0]] || (name || '?').slice(0, 2).toUpperCase());
+const bankBadge = name => {
+  const t = BANKS[(name || '').toLowerCase().split(' ')[0]];
+  return el('span.i.bank' + (t ? '.' + t.toLowerCase() : ''), { 'aria-hidden': 'true' }, t || (name || '?').slice(0, 2).toUpperCase());
+};
 
 const S = { bills: null, accounts: [], funds: [], proposals: [], deposits: [], statements: [], inbox: [], meta: [], tab: 'home', who: 'all', bank: 'all', sort: 'date', edit: null };
 try { S.sort = localStorage.getItem('fm-sort') || 'date'; } catch {}
@@ -98,7 +101,7 @@ const views = {
           el('div.big', {}, next.amount != null ? money(next.amount, next.currency) : next.biller),
           el('p', {}, next.amount != null ? next.biller + (next.property ? ', ' + next.property : '') : 'Amount needed'),
           el('p' + (days(next.due) < 0 ? '.late' : days(next.due) <= 3 ? '.warn' : '.m'), {}, `${next.dueEstimated ? 'Due about' : 'Due'} ${show(next.due)}, ${when(next.due)}`),
-          el('div.act', {}, next.lock && !next.lock.queued ? el('button.go', { onclick: () => unlockForm(next.lock.group) }, 'Unlock amount') : el('button.go', { onclick: () => pay(next, true) }, 'Mark paid'),
+          el('div.act', {}, next.lock && !next.lock.queued ? el('button.gold', { onclick: () => unlockForm(next.lock.group) }, 'Unlock amount') : el('button.gold', { onclick: () => pay(next, true) }, 'Mark paid'),
             el('button', { onclick: () => billForm(next) }, 'Details')))
           : el('section.hero', {}, el('div.big', {}, 'Nothing due'), el('p.m', {}, 'New bills appear here when they reach your email or you add them.')),
         total?.length > 0 && el('div.sums', {}, total, unknown > 0 && el('p.m', {}, `${unknown} more ${unknown === 1 ? 'bill has' : 'bills have'} no amount yet, so the real total is higher.`))),
@@ -181,7 +184,7 @@ function fdRow(d) {
     el('button.n', { onclick: () => fdForm(d) }, `${d.bank} deposit ${d.last4 || ''}`, el('span', {}, [d.owner, rateOf(d) != null && (d.rate == null ? 'about ' : '') + rateOf(d) + '% a year', d.onMaturity].filter(Boolean).join(' · '))),
     d.lock?.queued ? el('span.m', {}, 'Being read') : d.lock ? el('button.edit', { onclick: () => unlockForm(d.lock.group) }, 'Unlock') : el('button.edit', { onclick: () => fdForm(d) }, 'Edit'),
     el('dl', {}, fact('principal', 'Deposited', amount(d.principal)), fact('began', 'Started', full(d.booked)), fact('ends', matured(d) ? 'Matured' : 'Matures', full(d.maturity), matured(d) ? '.late' : ''), fact('end', 'Maturity amount', amount(d.maturityAmount))),
-    done != null && el('div.term', {}, el('div.bar', { 'aria-hidden': 'true' }, el('i', { style: `width:${done}%` })), el('span', {}, days(d.maturity) === 0 ? 'Matures today' : days(d.maturity) === 1 ? '1 day left' : `${days(d.maturity)} days left`)),
+    done != null && el('div.term', {}, el('div.bar' + (days(d.maturity) <= 30 ? '.near' : ''), { 'aria-hidden': 'true' }, el('i', { style: `width:${done}%` })), el('span', {}, days(d.maturity) === 0 ? 'Matures today' : days(d.maturity) === 1 ? '1 day left' : `${days(d.maturity)} days left`)),
     (d.check || matured(d)) && el('div.sure', {}, d.check && el('p', {}, d.check), d.check && el('button.go', { onclick: () => settle(d, { check: null }, 'is in your totals now') }, 'Still running'),
       el('button', { onclick: () => settle(d, { closed: true, check: null }, 'marked as closed') }, 'It was closed')));
 }
@@ -905,7 +908,7 @@ async function start(password) {
 
 // Browsers keep old copies of the page for a while, so ask the site for its version and refresh when it is newer.
 // To release a change, raise the number here, in index.html and in version.txt.
-const VERSION = '21';
+const VERSION = '22';
 async function checkVersion() {
   try {
     const now = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();
